@@ -73,20 +73,31 @@ class FilterByClassIdx(Dataset):
         x, _ = self.base_ds[self.keep_indices[idx]]
         return x, self.ood_label
 
+class RelabelImages(Dataset):
+    def __init__(self, base_ds):
+        self.base_ds = base_ds
+        self.ood_label = 10
+
+    def __getitem__(self, index):
+        x, _ = self.base_ds[index]
+        return x, self.ood_label
+
+    def __len__(self):
+            return len(self.base_ds)
+
 
 
 def _get_transforms(mean, std):
     train_tf = transforms.Compose([
-        transforms.Resize(224),
-        transforms.RandomCrop(224, padding=8),
-        transforms.RandomHorizontalFlip(),
+        transforms.Resize(28),
+        transforms.RandomCrop(28, padding=2),
         transforms.ToTensor(),
         transforms.Normalize(mean, std),
     ])
 
     test_tf = transforms.Compose([
-        transforms.Resize(224),
-        transforms.CenterCrop(224),
+        transforms.Resize(28),
+        transforms.CenterCrop(28),
         transforms.ToTensor(),
         transforms.Normalize(mean, std),
     ])
@@ -95,7 +106,7 @@ def _get_transforms(mean, std):
 
 def _get_mean_std(ds):
     # for testing
-    return [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
+    return [0.1307], [0.3081]
 
     print("calculating stats")
     # assert torch.cuda.is_available(), "No cuda!"
@@ -118,38 +129,38 @@ def _get_mean_std(ds):
 
 
 def get_ood(
-    imagenet_root="./data/imagenet",
+    fashion_mnist_root="./data/fashion_mnist",
     excluded_idxs=IN_CIFAR_CLASSES,
 ):
-    print("Getting ImageNet")
+    print("Getting Fashion MNIST")
     stats_tf = transforms.Compose([
-        transforms.Resize(224),
-        transforms.CenterCrop(224),
+        transforms.Resize(28),
+        transforms.CenterCrop(28),
         transforms.ToTensor()
     ])
 
     try:
-        stats_train_base = datasets.ImageNet(root=imagenet_root, split="train", transform=stats_tf)
+        stats_train_base = datasets.FashionMNIST(root=fashion_mnist_root, train=True, download=True, transform=stats_tf)
     except:
-        print("Looks like ImageNet is not installed locally! Try with MNIST")
+        print("Looks like Fashion MNIST is unavailable")
         exit()
 
-    print("filtering imagenet")
+    #print("filtering imagenet")
     stats_train_ds = DataLoader(
-        FilterByClassIdx(stats_train_base, excluded_idxs),
+        stats_train_base,
         **dataloader_kwargs
     )
 
     # mean, std = _get_mean_std(stats_train_ds)
-    mean, std = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
+    mean, std = [0.1307], [0.3081]
     
     train_tf, test_tf = _get_transforms(mean, std)
     
-    train_base = datasets.ImageNet(root=imagenet_root, split="train", transform=train_tf)
-    val_base   = datasets.ImageNet(root=imagenet_root, split="val",   transform=test_tf)
+    train_base = datasets.FashionMNIST(root=fashion_mnist_root, train=True, download=True, transform=train_tf)
+    val_base   = datasets.FashionMNIST(root=fashion_mnist_root, train=False, download=True,  transform=test_tf)
 
-    ood_train_ds = FilterByClassIdx(train_base, excluded_idxs)
-    ood_val_ds   = FilterByClassIdx(val_base, excluded_idxs)
+    ood_train_ds = RelabelImages(train_base)
+    ood_val_ds   = RelabelImages(val_base)
 
     ood_train_loader = DataLoader(ood_train_ds, **dataloader_kwargs)
     ood_val_loader = DataLoader(ood_val_ds, **dataloader_kwargs)
@@ -158,13 +169,13 @@ def get_ood(
 
 
 
-def get_base(data_root="./data/cifar"):
-    print("Loading CIFAR")
+def get_base(data_root="./data/mnist"):
+    print("Loading MNIST")
     stats_tf = transforms.Compose([transforms.ToTensor()])
 
     try:
-        stats_train_ds = datasets.CIFAR100(
-            root=data_root, train=True, download=False, transform=stats_tf
+        stats_train_ds = datasets.MNIST(
+            root=data_root, train=True, download=True, transform=stats_tf
         )
     except RuntimeError:
         print("Looks like CIFAR is not installed locally! Try with MNIST")
@@ -178,14 +189,14 @@ def get_base(data_root="./data/cifar"):
     mean, std = _get_mean_std(loader)
     train_tf, test_tf = _get_transforms(mean, std)
 
-    train_ds = datasets.CIFAR100(
+    train_ds = datasets.MNIST(
         root=data_root,
         train=True,
         download=True,
         transform=train_tf,
     )
 
-    test_ds = datasets.CIFAR100(
+    test_ds = datasets.MNIST(
         root=data_root,
         train=False,
         download=True,
