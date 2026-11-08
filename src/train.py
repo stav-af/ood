@@ -6,6 +6,7 @@ from torch.utils.data import DataLoader
 import timm
 from tqdm import tqdm
 
+from src.model import MnistModel
 from src.data import get_base, get_mixed_dataset
 from src.utils.naming import model_location, pretrained_model_location
 from src.utils.load import load_model
@@ -14,7 +15,7 @@ from src.config import Config
 cfg = Config()
 
 
-def evaluate(model, test_loader, criterion=nn.CrossEntropyLoss(label_smoothing=0.01), device='cuda'):
+def evaluate(model, test_loader, device, criterion=nn.CrossEntropyLoss(label_smoothing=0.01)):
     model.eval()
     correct, total, loss_sum = 0, 0, 0.0
     with torch.no_grad(), torch.cuda.amp.autocast(enabled=(device == "cuda")):
@@ -71,7 +72,7 @@ def _train(model, train_loader: DataLoader, test_loader: DataLoader, epochs = cf
             # break
 
         scheduler.step()
-        val_loss, val_acc = evaluate(model, test_loader)
+        val_loss, val_acc = evaluate(model, test_loader, device=device)
         print(f"  val_loss={val_loss:.4f}  val_acc={val_acc*100:.2f}%")
 
         if save_every is not None and epoch % save_every == 0:
@@ -84,7 +85,7 @@ def _launch_train(train, test, model=None, epochs=cfg.epochs, save_every=cfg.sav
 
     if model is None:
         print(f"Loading {cfg.model} architecture")
-        model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
+        model = MnistModel() #timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
         
         print(f"Sending model to {device}")
         model.to(device)
