@@ -26,7 +26,7 @@ def main(task):
         case "pretrain": pretrain()
         case "train": train()
         case "measure":
-            for i in range(cfg.epochs):
+            for i in range(cfg.epochs+1):
                 _, mix_test = get_mixed_dataset()
                 
                 model = load_model(epoch=i)

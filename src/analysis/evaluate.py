@@ -19,13 +19,13 @@ assert job_id, "No job ID"
 
 
 def tensor_to_pil(x, mean, std):
-    # x: [3, H, W]
+    # x: [1, H, W]
     x = x.detach().cpu().clone()
-    mean = torch.tensor(mean).view(3, 1, 1)
-    std = torch.tensor(std).view(3, 1, 1)
+    mean = torch.tensor(mean).view(1, 1, 1)
+    std = torch.tensor(std).view(1, 1, 1)
     x = x * std + mean
     x = x.clamp(0, 1)
-    x = (x * 255).byte().permute(1, 2, 0).numpy()
+    x = (x * 255).byte().squeeze().numpy()
     return Image.fromarray(x)
 
 
@@ -53,12 +53,12 @@ def measure(model, data, n_samples=cfg.test_size, idx=""):
     device = "cuda" if torch.cuda.is_available() else 'cpu'
     model.eval().to(device)
 
-    mean = [0.5071, 0.4867, 0.4408]
-    std = [0.2675, 0.2565, 0.2761]
+    mean = [0.1307]
+    std = [0.3081]
 
     loader = stratified_subset(data, n_samples)
 
-    rex = ReX(model, ["N", 3, 224, 224], device, "RGB")
+    rex = ReX(model, ["N", 1, 28, 28], device, "RGB")
     rex.args.minimum_confidence_threshold = 0.5
     rex.args.batch_size = 128
     rex.args.seed = 0
@@ -70,7 +70,7 @@ def measure(model, data, n_samples=cfg.test_size, idx=""):
 
     for batch_x, batch_y in loader:
         for x, y in zip(batch_x, batch_y):
-            x = x.squeeze(0).to(device, non_blocking=True)
+            x = x.to(device, non_blocking=True)
             y = y.to(device)
 
             if x.ndim == 3:
@@ -79,8 +79,8 @@ def measure(model, data, n_samples=cfg.test_size, idx=""):
                 x_batch = x
 
             d = Data(
-                input=tensor_to_pil(x[0], mean=mean, std=std),
-                model_shape=["N", 3, 224, 224],
+                input=tensor_to_pil(x, mean=mean, std=std),
+                model_shape=["N", 1, 28, 28],
                 device=device,
                 mode="RGB",
                 process=False,
