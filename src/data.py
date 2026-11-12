@@ -1,6 +1,6 @@
 import torch
 
-from torch.utils.data import Dataset, DataLoader, ConcatDataset, Subset
+from torch.utils.data import Dataset, DataLoader, ConcatDataset, Subset, random_split
 from torchvision import datasets, transforms
 from collections import defaultdict
 
@@ -117,10 +117,7 @@ def _get_mean_std(ds):
     return mean, std
 
 
-def get_ood(
-    imagenet_root="./data/imagenet",
-    excluded_idxs=IN_CIFAR_CLASSES,
-):
+def get_marine(root="./data", years=None, test_ratio=0.2):
     print("Getting ImageNet")
     stats_tf = transforms.Compose([
         transforms.Resize(224),
@@ -128,74 +125,34 @@ def get_ood(
         transforms.ToTensor()
     ])
 
-    try:
-        stats_train_base = datasets.ImageNet(root=imagenet_root, split="train", transform=stats_tf)
-    except:
-        print("Looks like ImageNet is not installed locally! Try with MNIST")
-        exit()
 
-    print("filtering imagenet")
-    stats_train_ds = DataLoader(
-        FilterByClassIdx(stats_train_base, excluded_idxs),
-        **dataloader_kwargs
-    )
-
-    # mean, std = _get_mean_std(stats_train_ds)
-    mean, std = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
+    dirs = [f"data/{d}" for d in years]
+    dataset = ConcatDataset([datasets.ImageFolder(root=d, transform=stats_tf) for d in dirs])
     
-    train_tf, test_tf = _get_transforms(mean, std)
-    
-    train_base = datasets.ImageNet(root=imagenet_root, split="train", transform=train_tf)
-    val_base   = datasets.ImageNet(root=imagenet_root, split="val",   transform=test_tf)
-
-    ood_train_ds = FilterByClassIdx(train_base, excluded_idxs)
-    ood_val_ds   = FilterByClassIdx(val_base, excluded_idxs)
-
-    ood_train_loader = DataLoader(ood_train_ds, **dataloader_kwargs)
-    ood_val_loader = DataLoader(ood_val_ds, **dataloader_kwargs)
-
-    return ood_train_loader, ood_val_loader
+    train_size = int((1 - test_ratio) * len(dataset))
+    test_size = len(dataset) - train_size
 
 
-
-def get_base(data_root="./data/cifar"):
-    print("Loading CIFAR")
-    stats_tf = transforms.Compose([transforms.ToTensor()])
-
-    try:
-        stats_train_ds = datasets.CIFAR100(
-            root=data_root, train=True, download=False, transform=stats_tf
-        )
-    except RuntimeError:
-        print("Looks like CIFAR is not installed locally! Try with MNIST")
-        exit()
-
-    loader = DataLoader(
-        stats_train_ds,
-        **dataloader_kwargs
+    train_ds, test_ds = random_split(
+        dataset,
+        [train_size, test_size],
+        generator=torch.Generator().manual_seed(42),
     )
 
-    mean, std = _get_mean_std(loader)
-    train_tf, test_tf = _get_transforms(mean, std)
+    return train_ds, test_ds
 
-    train_ds = datasets.CIFAR100(
-        root=data_root,
-        train=True,
-        download=True,
-        transform=train_tf,
-    )
+def get_ood(
+    root="./data",
+    years=None,
+    test_ratio=0.2
+):
+    return get_marine(root, cfg.ood_years, test_ratio)
 
-    test_ds = datasets.CIFAR100(
-        root=data_root,
-        train=False,
-        download=True,
-        transform=test_tf,
-    )
 
-    train_loader = DataLoader(train_ds, **dataloader_kwargs)
-    test_loader = DataLoader(test_ds, **dataloader_kwargs)
 
-    return train_loader, test_loader
+def get_base(root="./data", years=None):
+    return get_marine(root, cfg.years, test_ratio=0.2)
+
 
 
 def mix_datasets(a: DataLoader, b: DataLoader, p=0.2, total_size=None, seed=0):
