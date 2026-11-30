@@ -1,4 +1,4 @@
-import sys
+import argparse
 import os
 
 import torch
@@ -13,6 +13,26 @@ from src.data import get_mixed_dataset
 
 # avoid overloading filedescriptor count
 torch.multiprocessing.set_sharing_strategy('file_system')
+
+TASKS = {
+    "pretrain": "train on the base dataset only",
+    "train": "fine-tune on the base + OOD mix",
+    "measure": "measure ReX explanation sizes for the saved checkpoints",
+    "all": "run pretrain, train and measure in order",
+}
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Train-test loop for models with OOD classes"
+    )
+    subparsers = parser.add_subparsers(dest="task", metavar="task", required=True)
+
+    for name, help_text in TASKS.items():
+        subparsers.add_parser(name, help=help_text, description=help_text)
+
+    return parser.parse_args(argv)
+
 
 def main(cfg: Config, task):
     job_id = os.environ.get("JOB_ID", "local")
@@ -43,4 +63,5 @@ def main(cfg: Config, task):
 
 
 if __name__ == "__main__":
-    main(Config(), sys.argv[1])
+    args = parse_args()
+    main(Config(), args.task)
