@@ -14,23 +14,21 @@ from src.data import get_mixed_dataset
 # avoid overloading filedescriptor count
 torch.multiprocessing.set_sharing_strategy('file_system')
 
-cfg = Config()
-
-def main(task):
+def main(cfg: Config, task):
     job_id = os.environ.get("JOB_ID", "local")
     assert job_id, "No job ID"
 
     os.makedirs(f"models/{cfg.model}", exist_ok=True)
 
     match task:
-        case "pretrain": pretrain()
-        case "train": train()
+        case "pretrain": pretrain(cfg)
+        case "train": train(cfg)
         case "measure":
             for i in range(cfg.epochs):
-                _, mix_test = get_mixed_dataset()
+                _, mix_test = get_mixed_dataset(cfg)
                 
-                model = load_model(epoch=i)
-                measure(model, mix_test, idx=str(i))
+                model = load_model(cfg, epoch=i)
+                measure(cfg, model, mix_test, idx=str(i))
 
                 del model
                 if torch.cuda.is_available():
@@ -41,8 +39,8 @@ def main(task):
                 "train",
                 "measure"
             ]:
-                main(t)
+                main(cfg, t)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(Config(), sys.argv[1])

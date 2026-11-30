@@ -7,7 +7,6 @@ from collections import defaultdict
 from tqdm import tqdm
 
 from src.config import Config
-cfg = Config()
 
 IN_CIFAR_CLASSES = [
     0, 1, 2, 3, 4, 5, 6, 107, 118, 119, 120, 121, 122, 124, 147, 148, 150,
@@ -32,22 +31,23 @@ IN_CIFAR_CLASSES = [
     717, 779, 805, 829, 846, 847, 851, 866, 923, 968
 ]
 
-dataloader_kwargs = {
-    "batch_size": cfg.batch_size,
-    "shuffle": True,
-    "num_workers": cfg.num_workers,
-    "pin_memory": True,
-    "persistent_workers": (cfg.num_workers > 0),
-}
+def _dataloader_kwargs(cfg: Config):
+    return {
+        "batch_size": cfg.batch_size,
+        "shuffle": True,
+        "num_workers": cfg.num_workers,
+        "pin_memory": True,
+        "persistent_workers": (cfg.num_workers > 0),
+    }
 
 
 
 class FilterByClassIdx(Dataset):
-    def __init__(self, base_ds, excluded_idxs, k=10_000):
+    def __init__(self, cfg: Config, base_ds, excluded_idxs, k=10_000):
         print("initializing filtered imagenet")
         self.base_ds = base_ds
         self.excluded = set(excluded_idxs)
-        self.ood_label = 100
+        self.ood_label = cfg.ood_label
 
         counts = defaultdict(int)
         self.keep_indices = []
@@ -75,27 +75,27 @@ class FilterByClassIdx(Dataset):
 
 
 
-def _get_transforms(mean, std):
+def _get_transforms(cfg: Config, mean, std):
     train_tf = transforms.Compose([
-        transforms.Resize(224),
-        transforms.RandomCrop(224, padding=8),
+        transforms.Resize(cfg.image_size),
+        transforms.RandomCrop(cfg.image_size, padding=8),
         transforms.RandomHorizontalFlip(),
         transforms.ToTensor(),
         transforms.Normalize(mean, std),
     ])
 
     test_tf = transforms.Compose([
-        transforms.Resize(224),
-        transforms.CenterCrop(224),
+        transforms.Resize(cfg.image_size),
+        transforms.CenterCrop(cfg.image_size),
         transforms.ToTensor(),
         transforms.Normalize(mean, std),
     ])
 
     return train_tf, test_tf
 
-def _get_mean_std(ds):
+def _get_mean_std(cfg: Config, ds):
     # for testing
-    return [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
+    return cfg.norm_mean, cfg.norm_std
 
     print("calculating stats")
     # assert torch.cuda.is_available(), "No cuda!"
@@ -118,13 +118,17 @@ def _get_mean_std(ds):
 
 
 def get_ood(
-    imagenet_root="./data/imagenet",
+    cfg: Config,
+    imagenet_root=None,
     excluded_idxs=IN_CIFAR_CLASSES,
 ):
+    if imagenet_root is None:
+        imagenet_root = cfg.imagenet_root
+
     print("Getting ImageNet")
     stats_tf = transforms.Compose([
-        transforms.Resize(224),
-        transforms.CenterCrop(224),
+        transforms.Resize(cfg.image_size),
+        transforms.CenterCrop(cfg.image_size),
         transforms.ToTensor()
     ])
 
@@ -136,29 +140,32 @@ def get_ood(
 
     print("filtering imagenet")
     stats_train_ds = DataLoader(
-        FilterByClassIdx(stats_train_base, excluded_idxs),
-        **dataloader_kwargs
+        FilterByClassIdx(cfg, stats_train_base, excluded_idxs),
+        **_dataloader_kwargs(cfg)
     )
 
     # mean, std = _get_mean_std(stats_train_ds)
-    mean, std = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
+    mean, std = cfg.norm_mean, cfg.norm_std
     
-    train_tf, test_tf = _get_transforms(mean, std)
+    train_tf, test_tf = _get_transforms(cfg, mean, std)
     
     train_base = datasets.ImageNet(root=imagenet_root, split="train", transform=train_tf)
     val_base   = datasets.ImageNet(root=imagenet_root, split="val",   transform=test_tf)
 
-    ood_train_ds = FilterByClassIdx(train_base, excluded_idxs)
-    ood_val_ds   = FilterByClassIdx(val_base, excluded_idxs)
+    ood_train_ds = FilterByClassIdx(cfg, train_base, excluded_idxs)
+    ood_val_ds   = FilterByClassIdx(cfg, val_base, excluded_idxs)
 
-    ood_train_loader = DataLoader(ood_train_ds, **dataloader_kwargs)
-    ood_val_loader = DataLoader(ood_val_ds, **dataloader_kwargs)
+    ood_train_loader = DataLoader(ood_train_ds, **_dataloader_kwargs(cfg))
+    ood_val_loader = DataLoader(ood_val_ds, **_dataloader_kwargs(cfg))
 
     return ood_train_loader, ood_val_loader
 
 
 
-def get_base(data_root="./data/cifar"):
+def get_base(cfg: Config, data_root=None):
+    if data_root is None:
+        data_root = f"{cfg.data_root}/cifar"
+
     print("Loading CIFAR")
     stats_tf = transforms.Compose([transforms.ToTensor()])
 
@@ -172,11 +179,11 @@ def get_base(data_root="./data/cifar"):
 
     loader = DataLoader(
         stats_train_ds,
-        **dataloader_kwargs
+        **_dataloader_kwargs(cfg)
     )
 
-    mean, std = _get_mean_std(loader)
-    train_tf, test_tf = _get_transforms(mean, std)
+    mean, std = _get_mean_std(cfg, loader)
+    train_tf, test_tf = _get_transforms(cfg, mean, std)
 
     train_ds = datasets.CIFAR100(
         root=data_root,
@@ -192,13 +199,13 @@ def get_base(data_root="./data/cifar"):
         transform=test_tf,
     )
 
-    train_loader = DataLoader(train_ds, **dataloader_kwargs)
-    test_loader = DataLoader(test_ds, **dataloader_kwargs)
+    train_loader = DataLoader(train_ds, **_dataloader_kwargs(cfg))
+    test_loader = DataLoader(test_ds, **_dataloader_kwargs(cfg))
 
     return train_loader, test_loader
 
 
-def mix_datasets(a: DataLoader, b: DataLoader, p=0.2, total_size=None, seed=0):
+def mix_datasets(cfg: Config, a: DataLoader, b: DataLoader, p=0.2, total_size=None, seed=0):
     assert 0.0 <= p <= 1.0
 
     a, b = a.dataset, b.dataset
@@ -228,14 +235,14 @@ def mix_datasets(a: DataLoader, b: DataLoader, p=0.2, total_size=None, seed=0):
         Subset(b, idx_b),
     ])
 
-    return DataLoader(mixed, **dataloader_kwargs)
+    return DataLoader(mixed, **_dataloader_kwargs(cfg))
 
-def get_mixed_dataset():
-    base_train, base_test = get_base()
-    ood_train, ood_test = get_ood()
+def get_mixed_dataset(cfg: Config):
+    base_train, base_test = get_base(cfg)
+    ood_train, ood_test = get_ood(cfg)
 
-    mix_train = mix_datasets(base_train, ood_train)
-    mix_test = mix_datasets(base_test, ood_test)
+    mix_train = mix_datasets(cfg, base_train, ood_train, p=cfg.ood_mix, seed=cfg.mix_seed)
+    mix_test = mix_datasets(cfg, base_test, ood_test, p=cfg.ood_mix, seed=cfg.mix_seed)
 
     return mix_train, mix_test
 

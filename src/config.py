@@ -4,15 +4,25 @@ from dataclasses import dataclass
 class Config:
     # data
     data_root: str = "./data"
-    imagenet_root: str = "./imagenet"
+    imagenet_root: str = "./data/imagenet"
     num_workers: int = 8
     batch_size: int = 64
+    image_size: int = 224
+    # used by the data transforms (ImageNet stats)
+    norm_mean: tuple[float, ...] = (0.485, 0.456, 0.406)
+    norm_std: tuple[float, ...] = (0.229, 0.224, 0.225)
 
-    # training
+    #pretraining
+    pretrain_epochs: int = 12
+
+    #training
     epochs: int = 60
     save_every: int = 1
     lr: float = 3e-4
     wd: float = 0.05
+    ood_mix: float = 0.2
+    train_label_smoothing: float = 0.1
+    val_label_smoothing: float = 0.01
 
     # model
     model: str = "vit_base_patch16_224"
@@ -21,4 +31,14 @@ class Config:
 
     # misc
     seed: int = 42
+    mix_seed: int = 0
+    subset_seed: int = 0
     test_size: int = 100
+
+    # measure (ReX)
+    rex_threshold: float = 0.5
+    rex_batch_size: int = 128
+    rex_seed: int = 0
+    # used by measure to un-normalise images (CIFAR stats)
+    rex_mean: tuple[float, ...] = (0.5071, 0.4867, 0.4408)
+    rex_std: tuple[float, ...] = (0.2675, 0.2565, 0.2761)

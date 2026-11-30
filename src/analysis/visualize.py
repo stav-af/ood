@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import timm
 
 from pathlib import Path
-from main import *
+from src.config import Config
 
 CIFAR100_LABELS = {
     0: "apple", 1: "aquarium_fish", 2: "baby", 3: "bear", 4: "beaver",
@@ -333,6 +333,7 @@ if __name__ == "__main__":
     parser.add_argument("--results-dir", default="results")
     parser.add_argument("--out-dir", default="visualizations")
     args = parser.parse_args()
+    cfg = Config()
 
     model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
 

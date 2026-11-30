@@ -11,7 +11,6 @@ from rex_xai.input.input_data import Data
 from src.analysis.evaluate import tensor_to_pil
 from src.data import get_base, get_ood
 from src.config import Config
-cfg = Config()
 
 
 CIFAR100_LABELS = {
@@ -158,6 +157,7 @@ if __name__ == "__main__":
     parser.add_argument("--per-class", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
+    cfg = Config()
     
     print("loading model")
     model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
@@ -170,7 +170,7 @@ if __name__ == "__main__":
     model.to(device)
 
     print("getting data")
-    data, _ = get_ood()
+    data, _ = get_ood(cfg)
 
     generator = torch.Generator().manual_seed(args.seed)
     indices = torch.randperm(len(data), generator=generator)[:500].tolist()
