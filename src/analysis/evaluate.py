@@ -10,7 +10,8 @@ from rex_xai.input.input_data import Data
 from src.data import stratified_subset
 from src.utils.naming import results_location
 from src.config import Config
-cfg = Config()
+from src.utils.device import get_device
+from src.utils.seed import get_seed, seed_everything
 
 from PIL import Image
 
@@ -43,25 +44,27 @@ def record(data, path="results/ood.csv"):
         writer.writerow(data)
 
 
-def measure(model, data, n_samples=cfg.test_size, idx=""):
+def measure(cfg: Config, model, data, n_samples=None, idx=""):
+    if n_samples is None:
+        n_samples = cfg.test_size
+
     # if not torch.cuda.is_available():
     #     raise RuntimeError("CUDA not available")
 
     if len(data) == 0:
         raise ValueError("Dataset is empty")
 
-    device = "cuda" if torch.cuda.is_available() else 'cpu'
+    seed_everything(get_seed(cfg, "rex"))
+
+    device = get_device(cfg)
     model.eval().to(device)
 
-    mean = [0.5071, 0.4867, 0.4408]
-    std = [0.2675, 0.2565, 0.2761]
+    loader = stratified_subset(data, n_samples, seed=get_seed(cfg, "data"))
 
-    loader = stratified_subset(data, n_samples)
-
-    rex = ReX(model, ["N", 3, 224, 224], device, "RGB")
-    rex.args.minimum_confidence_threshold = 0.5
-    rex.args.batch_size = 128
-    rex.args.seed = 0
+    rex = ReX(model, ["N", 3, cfg.image_size, cfg.image_size], device, "RGB")
+    rex.args.minimum_confidence_threshold = cfg.rex_threshold
+    rex.args.batch_size = cfg.rex_batch_size
+    rex.args.seed = get_seed(cfg, "rex")
 
     results = []
 
@@ -79,8 +82,8 @@ def measure(model, data, n_samples=cfg.test_size, idx=""):
                 x_batch = x
 
             d = Data(
-                input=tensor_to_pil(x[0], mean=mean, std=std),
-                model_shape=["N", 3, 224, 224],
+                input=tensor_to_pil(x[0], mean=cfg.rex_mean, std=cfg.rex_std),
+                model_shape=["N", 3, cfg.image_size, cfg.image_size],
                 device=device,
                 mode="RGB",
                 process=False,
@@ -146,5 +149,5 @@ def measure(model, data, n_samples=cfg.test_size, idx=""):
                 "correct": cls_correct,
                 "total": cls_total,
             },
-            f"{results_location(cfg.model)}/per_class.csv",
+            f"{results_location(cfg)}/per_class.csv",
         )
