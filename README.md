@@ -153,6 +153,8 @@ runs/<model>/
 - `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
 - The last epoch is always saved. `--save-every` adds checkpoints in between. A pretrain run saves only its last epoch.
 - `measure` measures every checkpoint in `checkpoints/`, including 0.
+- `src/analysis/visualize.py` looks for `per_class.csv` files under `runs/` (`--results-dir`).
+- `src/analysis/sample.py` takes the checkpoint to explain with `--checkpoint`.
 
 ### Reusing and protecting runs
 
@@ -171,8 +173,87 @@ Before `pretrain` or `train` starts, it compares its `settings` with the run fol
 `measure` stops if the run was trained with different settings from the ones given, except precision, so a GPU run can be measured on the CPU.
 
 `num_workers` isn't compared, but in this code it does change which random augmentations each image gets.
-- `src/analysis/visualize.py` looks for `per_class.csv` files under `runs/` (`--results-dir`).
-- `src/analysis/sample.py` takes the checkpoint to explain with `--checkpoint`.
+
+## Running experiments
+
+Pretraining is the expensive part, so train each pretrain once and start as many fine-tunes from it as you need. Add `--dry-run` to any command to see which folders it will use before running it.
+
+### One full run
+
+```bash
+python3 main.py all
+```
+
+This creates `runs/vit_base_patch16_224/pretrain-e12-s42/`, then `runs/vit_base_patch16_224/pretrain-e12-s42/junk0.2-d0-t42/` inside it, and measures every saved checkpoint. Running the same command again retrains nothing: both runs are finished, so only `measure` runs again.
+
+### Several fine-tunes from one pretrain
+
+Change only fine-tune settings and the same pretrain run is reused. Each fine-tune gets its own folder inside it:
+
+```bash
+python3 main.py all --junk-fraction 0.5   # → pretrain-e12-s42/junk0.5-d0-t42/
+python3 main.py all --train-seed 1        # → pretrain-e12-s42/junk0.2-d0-t1/
+python3 main.py all --train-seed 2        # → pretrain-e12-s42/junk0.2-d0-t2/
+```
+
+Fine-tune settings are `--junk-fraction`, `--epochs`, `--train-seed`, `--data-seed`, `--precision.train`, and the `.train` versions of `--lr`, `--wd` and `--train-label-smoothing`. `--lr` without `.train` changes both phases, so it needs a new pretrain.
+
+### A different pretrain
+
+Change a pretrain setting and a new pretrain run is made, with its own fine-tunes inside it:
+
+```bash
+python3 main.py all --pretrain-epochs 30   # → pretrain-e30-s42/junk0.2-d0-t42/
+python3 main.py all --pretrain-seed 7      # → pretrain-e12-s7/junk0.2-d0-t42/
+```
+
+Pretrain settings that aren't in the folder name, such as `--lr.pretrain` or `--precision.pretrain`, need a new folder name, because the existing pretrain run will refuse them:
+
+```bash
+python3 main.py all --lr.pretrain 1e-3 --init-from runs/vit_base_patch16_224/pretrain-e12-lr1e-3
+```
+
+### A fine-tune setting that isn't in the name
+
+The default fine-tune name only includes the junk fraction and seeds. To try, say, another fine-tune learning rate next to the existing run, name it:
+
+```bash
+python3 main.py all --lr.train 1e-3 --run-name junk0.2-lr1e-3
+```
+
+Without `--run-name`, it stops and lists the difference, so the existing run is never overwritten by mistake.
+
+### Starting from someone else's pretrain
+
+`--init-from` takes any pretrain run folder:
+
+```bash
+python3 main.py train --init-from /shared/runs/vit_base_patch16_224/pretrain-e12-s42
+```
+
+The fine-tune is written inside that folder, so you need write access there.
+
+### Measuring again
+
+`measure` finds the run from the same flags you trained with:
+
+```bash
+python3 main.py measure --lr.train 1e-3 --run-name junk0.2-lr1e-3
+```
+
+If a flag is missing or different, it stops and lists the difference instead of measuring the wrong run.
+
+### Finding out what a run is
+
+- The folder path gives the model, pretrain run and fine-tune run.
+- `config.json` has every setting that affects the trained model, plus the pretrain run's settings for a fine-tune.
+- `history.jsonl` lists every command run on that folder, with the git commit, so you can see which code produced it.
+- To compare runs, read the `config.json` files under `runs/`. Every `per_class.csv` is in a folder whose `config.json` describes it.
+
+### Starting again
+
+- `--overwrite` replaces a fine-tune run, or a pretrain run with no fine-tunes inside it.
+- To redo a pretrain that has fine-tunes, delete its folder (`rm -r runs/<model>/pretrain-e12-s42`). This deletes its fine-tunes too.
 
 ## Things to watch for
 
