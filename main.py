@@ -10,9 +10,11 @@ from src.analysis.evaluate import measure
 from src.config import Config
 from src.data import get_mixed_dataset
 from src.utils.device import DEVICES, get_device
-from src.utils.naming import list_checkpoints, pretrain_run_dir, results_path, run_dir
+from src.utils.naming import (latest_checkpoint, list_checkpoints, pretrain_run_dir,
+                              results_path, run_dir)
+from src.utils.phase import PHASES, for_phase
 from src.utils.precision import PRECISIONS, resolve_precision
-from src.utils.runs import start_run
+from src.utils.runs import RunMismatch, start_run
 from src.utils.seed import DEFAULT_SEEDS, get_seed
 
 
@@ -69,10 +71,16 @@ def _config_flags():
     training.add_argument("--epochs", type=positive_int, help="fine-tune epochs")
     training.add_argument("--save-every", type=positive_int,
                           help="save a checkpoint every N fine-tune epochs")
-    training.add_argument("--lr", type=float, help="learning rate")
-    training.add_argument("--wd", type=float, help="weight decay")
-    training.add_argument("--train-label-smoothing", type=fraction)
+    training.add_argument("--lr", type=float, help="learning rate, for both pretrain and train")
+    training.add_argument("--wd", type=float, help="weight decay, for both pretrain and train")
+    training.add_argument("--train-label-smoothing", type=fraction,
+                          help="label smoothing of the training loss, for both pretrain and train")
     training.add_argument("--val-label-smoothing", type=fraction)
+    for name, kind in (("lr", float), ("wd", float), ("train-label-smoothing", fraction)):
+        for phase in PHASES:
+            training.add_argument(f"--{name}.{phase}",
+                                  dest=f"{name.replace('-', '_')}_{phase}", type=kind,
+                                  help=f"overrides --{name} for {phase}")
 
     precision = flags.add_argument_group(
         "precision", "number format for training and validation (not measure)"
@@ -88,11 +96,13 @@ def _config_flags():
 
     seeds = flags.add_argument_group("seeds")
     seeds.add_argument("--seed", type=seed_value,
-                       help="sets the data, train and rex seeds")
+                       help="sets the data, pretrain, train and rex seeds")
     seeds.add_argument("--data-seed", type=seed_value,
                        help="which images are mixed and measured (default: 0)")
+    seeds.add_argument("--pretrain-seed", type=seed_value,
+                       help="pretraining's init, shuffling, augmentation, dropout (default: 42)")
     seeds.add_argument("--train-seed", type=seed_value,
-                       help="model init, shuffling, augmentation, dropout (default: 42)")
+                       help="the same for fine-tuning (default: 42)")
     seeds.add_argument("--rex-seed", type=seed_value,
                        help="ReX's explanation search (default: 0)")
 
@@ -105,14 +115,18 @@ def _config_flags():
     system = flags.add_argument_group("system")
     system.add_argument("--device", choices=DEVICES, help="default: auto")
 
-    runs = flags.add_argument_group("runs", "where outputs go: <runs-dir>/<model>/<run>/")
+    runs = flags.add_argument_group(
+        "runs", "where outputs go: <runs-dir>/<model>/<pretrain run>/<fine-tune run>/"
+    )
     runs.add_argument("--runs-dir", help="root folder for runs (default: runs)")
-    runs.add_argument("--run-name",
-                      help="fine-tune run that train writes and measure reads "
-                           "(default: built from junk fraction and seeds, e.g. junk0.2-d0-t42)")
     runs.add_argument("--init-from",
                       help="pretrain run folder that pretrain writes and train starts from "
-                           "(default: <runs-dir>/<model>/pretrain-e<pretrain epochs>-s<train seed>)")
+                           "(default: <runs-dir>/<model>/pretrain-e<pretrain epochs>-s<pretrain seed>)")
+    runs.add_argument("--run-name",
+                      help="fine-tune run inside the pretrain run, written by train and read by "
+                           "measure (default: built from junk fraction and seeds, e.g. junk0.2-d0-t42)")
+    runs.add_argument("--overwrite", action="store_true", default=None,
+                      help="replace a run that has different settings, or rerun a finished one")
 
     flags.add_argument("--dry-run", action="store_true",
                        help="print the resolved config and paths, then exit")
@@ -136,10 +150,12 @@ def print_dry_run(cfg: Config, task):
     print("seeds in use: "
           + ", ".join(f"{kind} {get_seed(cfg, kind)}" for kind in DEFAULT_SEEDS))
     device = get_device(cfg)
-    for phase in ("pretrain", "train"):
+    for phase in PHASES:
         name, scaling = resolve_precision(cfg, phase, device)
+        phase_cfg = for_phase(cfg, phase)
         print(f"{phase} on {device}: precision {name}, "
-              f"gradient scaling {'on' if scaling else 'off'}")
+              f"gradient scaling {'on' if scaling else 'off'}, lr {phase_cfg.lr}, "
+              f"wd {phase_cfg.wd}, label smoothing {phase_cfg.train_label_smoothing}")
     print(f"pretrain run: {pretrain_run_dir(cfg)}")
     print(f"fine-tune run: {run_dir(cfg)}")
 
@@ -163,11 +179,19 @@ def main(cfg: Config, task):
 
     match task:
         case "pretrain":
-            start_run(pretrain_run_dir(cfg), cfg, "pretrain")
-            pretrain(cfg)
+            run = pretrain_run_dir(cfg)
+            if start_run(run, cfg, "pretrain", final_epoch=cfg.pretrain_epochs):
+                print(f"Reusing the finished pretrain run {run}")
+            else:
+                pretrain(cfg)
         case "train":
-            start_run(run_dir(cfg), cfg, "train", init_from=pretrain_run_dir(cfg))
-            train(cfg)
+            pretrained = pretrain_run_dir(cfg)
+            latest_checkpoint(pretrained)  # fail now if there is nothing to start from
+            run = run_dir(cfg)
+            if start_run(run, cfg, "train", final_epoch=cfg.epochs, init_from=pretrained):
+                print(f"Reusing the finished fine-tune run {run}")
+            else:
+                train(cfg)
         case "measure":
             run = run_dir(cfg)
             start_run(run, cfg, "measure")
@@ -198,4 +222,7 @@ if __name__ == "__main__":
     if args.dry_run:
         print_dry_run(cfg, args.task)
     else:
-        main(cfg, args.task)
+        try:
+            main(cfg, args.task)
+        except (RunMismatch, FileNotFoundError) as error:
+            raise SystemExit(f"error: {error}")

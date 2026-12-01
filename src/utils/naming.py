@@ -1,16 +1,17 @@
 """Where a run's files go. Nothing here reads or writes files.
 
 runs/<model>/
-  pretrain-e12-s42/          one pretrain run (see pretrain_run_dir)
+  pretrain-e12-s42/              a pretrain run (see pretrain_run_dir)
     config.json
     history.jsonl
     checkpoints/epoch_012.pth
-  junk0.2-d0-t42/            one fine-tune run (see run_dir)
-    config.json
-    history.jsonl
-    checkpoints/epoch_000.pth   copy of the pretrain checkpoint it started from
-                epoch_001.pth ...
-    results/per_class.csv
+    junk0.2-d0-t42/              a fine-tune of that pretrain (see run_dir)
+      config.json
+      history.jsonl
+      checkpoints/epoch_000.pth  copy of the pretrain checkpoint it started from
+                  epoch_001.pth ...
+      results/per_class.csv
+    junk0.5-d0-t42/              another fine-tune of the same pretrain
 """
 import re
 from pathlib import Path
@@ -32,7 +33,7 @@ def _seed_part(cfg: Config, kinds):
 
 def default_pretrain_name(cfg: Config):
     # pretraining never sees junk, so the junk settings are not in the name
-    return f"pretrain-e{cfg.pretrain_epochs}-{_seed_part(cfg, ['train'])}"
+    return f"pretrain-e{cfg.pretrain_epochs}-s{get_seed(cfg, 'pretrain')}"
 
 
 def default_run_name(cfg: Config):
@@ -48,8 +49,11 @@ def pretrain_run_dir(cfg: Config):
 
 
 def run_dir(cfg: Config):
-    """The fine-tune run: written by train, read by measure."""
-    return model_runs_dir(cfg) / (cfg.run_name or default_run_name(cfg))
+    """The fine-tune run, inside the pretrain run it starts from.
+
+    Written by train, read by measure.
+    """
+    return pretrain_run_dir(cfg) / (cfg.run_name or default_run_name(cfg))
 
 
 def checkpoint_path(run, epoch):
@@ -70,7 +74,10 @@ def list_checkpoints(run):
 def latest_checkpoint(run):
     checkpoints = list_checkpoints(run)
     if not checkpoints:
-        raise FileNotFoundError(f"no checkpoints in {Path(run) / 'checkpoints'}")
+        raise FileNotFoundError(
+            f"no checkpoints in {Path(run) / 'checkpoints'}. "
+            "Run pretrain first, or pass --init-from with an existing pretrain run"
+        )
     return checkpoints[-1][1]
 
 

@@ -1,11 +1,10 @@
-"""Writing a run's files: config.json, history.jsonl and checkpoints."""
+"""Run folders: checking them, config.json, history.jsonl and checkpoints."""
 import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
-from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,31 +12,63 @@ import torch
 
 from src.config import Config
 from src.utils.device import get_device
+from src.utils.naming import checkpoint_path
+from src.utils.phase import for_phase
+from src.utils.precision import resolve_precision
 from src.utils.seed import get_seed
 
 
-# not settings: they say where the run is, not what it does
-# (seed is replaced by the three resolved seeds)
-NOT_SETTINGS = {"runs_dir", "run_name", "init_from", "seed"}
-
-# fields pretraining never reads, left out of a pretrain run's config.json
-PRETRAIN_UNUSED = {
-    "imagenet_root", "ood_mix", "ood_label", "epochs", "save_every",
-    "precision_train", "data_seed", "rex_seed", "test_size",
-    "rex_threshold", "rex_batch_size", "rex_mean", "rex_std",
+# Settings that change what training produces. The guard compares these.
+_SHARED = ("model", "num_classes", "image_size", "norm_mean", "norm_std",
+           "batch_size", "lr", "wd", "train_label_smoothing")
+COMPARED = {
+    "pretrain": _SHARED + ("pretrain_epochs",),
+    "fine-tune": _SHARED + ("ood_label", "ood_mix", "epochs"),
 }
 
+# Recorded in config.json but not compared: they say where or how fast,
+# not what is trained. (num_workers does change which random augmentations
+# each image gets, but the guard ignores it on purpose.)
+RECORDED = {
+    "pretrain": ("data_root", "num_workers", "device", "val_label_smoothing"),
+    "fine-tune": ("data_root", "imagenet_root", "num_workers", "device",
+                  "val_label_smoothing", "save_every"),
+}
 
-def resolved_settings(cfg: Config, kind):
-    """The settings that decide a run's results, with the seeds filled in."""
-    cfg = replace(
-        cfg,
-        data_seed=get_seed(cfg, "data"),
-        train_seed=get_seed(cfg, "train"),
-        rex_seed=get_seed(cfg, "rex"),
+# measure may run on another device, so it ignores the resolved precision
+NOT_COMPARED_BY_MEASURE = {"precision", "gradient_scaling"}
+
+
+class RunMismatch(Exception):
+    pass
+
+
+def run_settings(cfg: Config, kind):
+    """The settings that decide a run's results, resolved for its phase."""
+    phase = "pretrain" if kind == "pretrain" else "train"
+    phase_cfg = for_phase(cfg, phase)
+
+    settings = {name: getattr(phase_cfg, name) for name in COMPARED[kind]}
+    # resolved, because "auto" means fp16 on one machine and fp32 on another
+    settings["precision"], settings["gradient_scaling"] = resolve_precision(
+        cfg, phase, get_device(cfg)
     )
-    drop = NOT_SETTINGS | (PRETRAIN_UNUSED if kind == "pretrain" else set())
-    return {name: value for name, value in asdict(cfg).items() if name not in drop}
+    if kind == "pretrain":
+        settings["seed"] = get_seed(cfg, "pretrain")
+    else:
+        settings["data_seed"] = get_seed(cfg, "data")
+        settings["train_seed"] = get_seed(cfg, "train")
+
+    # through JSON and back, so tuples become lists as they are in config.json
+    return json.loads(json.dumps(settings))
+
+
+def _differences(saved, now, ignore=()):
+    return [
+        f"  {name}: {saved.get(name, '(not set)')!r} saved, {now.get(name, '(not set)')!r} now"
+        for name in sorted(set(saved) | set(now))
+        if name not in ignore and saved.get(name) != now.get(name)
+    ]
 
 
 def _write_atomic(path, write):
@@ -57,6 +88,16 @@ def copy_checkpoint(source, path):
     _write_atomic(path, lambda tmp: shutil.copyfile(source, tmp))
 
 
+def _clear_outputs(run):
+    """Delete a run's checkpoints and results (not the fine-tunes inside it)."""
+    for name in ("checkpoints", "results"):
+        shutil.rmtree(run / name, ignore_errors=True)
+
+
+def _fine_tunes_inside(run):
+    return sorted(p.name for p in run.iterdir() if (p / "config.json").exists())
+
+
 def _git(*args):
     try:
         result = subprocess.run(["git", *args], capture_output=True, text=True, check=True)
@@ -65,37 +106,11 @@ def _git(*args):
     return result.stdout.strip()
 
 
-def start_run(run, cfg: Config, task, *, init_from=None):
-    """Create the run's config.json the first time, and log this launch.
-
-    task is "pretrain", "train" or "measure". measure needs an existing run.
-    """
-    run = Path(run)
-    config_file = run / "config.json"
-
-    if task == "measure":
-        if not config_file.exists():
-            raise FileNotFoundError(
-                f"no run at {run}. Train it first, or pass the --run-name it was trained with"
-            )
-    elif not config_file.exists():
-        kind = "pretrain" if task == "pretrain" else "fine-tune"
-        config = {"kind": kind, "settings": resolved_settings(cfg, kind)}
-
-        if init_from is not None:
-            init_from = Path(init_from)
-            init_config = init_from / "config.json"
-            config["init_from"] = str(init_from)
-            # a copy, so the record survives if the pretrain run is moved or deleted
-            config["init_from_config"] = (
-                json.loads(init_config.read_text()) if init_config.exists() else None
-            )
-
-        _write_atomic(config_file, lambda tmp: tmp.write_text(json.dumps(config, indent=2) + "\n"))
-
+def _log_launch(run, cfg, task, outcome):
     status = _git("status", "--porcelain", "--untracked-files=no")
     launch = {
         "task": task,
+        "outcome": outcome,
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_commit": _git("rev-parse", "HEAD"),
         "git_uncommitted_changes": None if status is None else bool(status),
@@ -107,3 +122,78 @@ def start_run(run, cfg: Config, task, *, init_from=None):
     }
     with open(run / "history.jsonl", "a") as f:
         f.write(json.dumps(launch) + "\n")
+
+
+def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None):
+    """Check the run folder before a task, and log the launch in it.
+
+    task is "pretrain", "train" or "measure". Returns True when the run
+    already finished with the same settings, so the task can be skipped.
+    Raises RunMismatch when the folder holds a run with different settings.
+    """
+    run = Path(run)
+    kind = "pretrain" if task == "pretrain" else "fine-tune"
+    config_file = run / "config.json"
+    saved = json.loads(config_file.read_text()) if config_file.exists() else None
+    settings = run_settings(cfg, kind)
+
+    if task == "measure":
+        if saved is None:
+            raise FileNotFoundError(
+                f"no run at {run}. Train it first, or pass the settings or --run-name it was trained with"
+            )
+        changed = _differences(saved["settings"], settings, ignore=NOT_COMPARED_BY_MEASURE)
+        if changed:
+            raise RunMismatch(
+                f"{run} was trained with different settings:\n" + "\n".join(changed)
+                + "\nPass the settings it was trained with."
+            )
+        _log_launch(run, cfg, task, "started")
+        return False
+
+    outcome = "started"
+    if saved is not None:
+        changed = _differences(saved["settings"], settings)
+
+        if cfg.overwrite:
+            inside = _fine_tunes_inside(run) if kind == "pretrain" else []
+            if inside:
+                raise RunMismatch(
+                    f"--overwrite would replace the pretrain run {run}, but these fine-tunes "
+                    f"were trained from it: {', '.join(inside)}. Delete them first, "
+                    "or use a different --init-from or --pretrain-seed."
+                )
+            print(f"--overwrite: deleting the checkpoints and results in {run}")
+            _clear_outputs(run)
+            config_file.unlink()
+            saved = None
+            outcome = "overwritten"
+        elif changed:
+            new_name = "--init-from" if kind == "pretrain" else "--run-name"
+            raise RunMismatch(
+                f"{run} already holds a run with different settings:\n" + "\n".join(changed)
+                + f"\nUse {new_name} for a new run, or --overwrite to replace this one."
+            )
+        elif checkpoint_path(run, final_epoch).exists():
+            _log_launch(run, cfg, task, "skipped: already finished")
+            return True
+        else:
+            print(f"{run} has the same settings but didn't finish: starting it again")
+            _clear_outputs(run)
+            outcome = "restarted"
+
+    if saved is None:
+        config = {
+            "kind": kind,
+            "settings": settings,
+            "recorded": {name: getattr(cfg, name) for name in RECORDED[kind]},
+        }
+        if init_from is not None:
+            init_from = Path(init_from)
+            config["init_from"] = str(init_from)
+            # a copy, so the record survives if the pretrain run is moved or deleted
+            config["init_from_config"] = json.loads((init_from / "config.json").read_text())
+        _write_atomic(config_file, lambda tmp: tmp.write_text(json.dumps(config, indent=2) + "\n"))
+
+    _log_launch(run, cfg, task, outcome)
+    return False

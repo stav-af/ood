@@ -24,6 +24,15 @@ class Config:
     train_label_smoothing: float = 0.1
     val_label_smoothing: float = 0.01
 
+    # per-phase overrides of lr, wd and train_label_smoothing
+    # (None: use the shared value above; see src/utils/phase.py)
+    lr_pretrain: float | None = None
+    lr_train: float | None = None
+    wd_pretrain: float | None = None
+    wd_train: float | None = None
+    train_label_smoothing_pretrain: float | None = None
+    train_label_smoothing_train: float | None = None
+
     # precision (training and validation, not measure)
     precision: str = "auto"
     precision_pretrain: str | None = None  # None: use precision
@@ -40,13 +49,15 @@ class Config:
 
     # runs (folder layout: see src/utils/naming.py)
     runs_dir: str = "runs"
-    run_name: str | None = None  # fine-tune run; None: built from junk fraction and seeds
-    init_from: str | None = None  # pretrain run folder; None: built from pretrain epochs and train seed
+    run_name: str | None = None  # fine-tune run, inside the pretrain run; None: built from junk fraction and seeds
+    init_from: str | None = None  # pretrain run folder; None: built from pretrain epochs and pretrain seed
+    overwrite: bool = False  # replace a run that has different settings, or force a rerun
 
     # seeds (None: see get_seed in src/utils/seed.py)
-    seed: int | None = None  # sets all three below
+    seed: int | None = None  # sets all four below
     data_seed: int | None = None
-    train_seed: int | None = None
+    pretrain_seed: int | None = None
+    train_seed: int | None = None  # fine-tuning only
     rex_seed: int | None = None
 
     # misc

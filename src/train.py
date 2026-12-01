@@ -9,6 +9,7 @@ from tqdm import tqdm
 from src.data import get_base, get_mixed_dataset
 from src.utils.naming import checkpoint_path, latest_checkpoint, pretrain_run_dir, run_dir
 from src.utils.runs import copy_checkpoint, save_checkpoint
+from src.utils.phase import for_phase
 from src.utils.load import load_model
 from src.utils.device import get_device
 from src.utils.precision import autocast, resolve_precision
@@ -85,7 +86,9 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
         val_loss, val_acc = evaluate(cfg, model, test_loader, device=device, precision=precision)
         print(f"  val_loss={val_loss:.4f}  val_acc={val_acc*100:.2f}%")
 
-        if save_every is not None and epoch % save_every == 0:
+        # the last epoch is always saved; save_every=None saves only the last
+        last = epoch == epochs
+        if run is not None and (last or (save_every is not None and epoch % save_every == 0)):
             save_checkpoint(model, checkpoint_path(run, epoch))
 
 
@@ -105,17 +108,18 @@ def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, mode
 
 
 def pretrain(cfg: Config):
+    cfg = for_phase(cfg, "pretrain")  # pretrain lr, wd, smoothing and seed
     seed_everything(get_seed(cfg, "train"))
 
     base_train, base_test = get_base(cfg)
 
-    model = _launch_train(cfg, base_train, base_test, epochs=cfg.pretrain_epochs, phase="pretrain", save_every=None)
-    save_checkpoint(model, checkpoint_path(pretrain_run_dir(cfg), cfg.pretrain_epochs))
-
-    return model
+    # save_every=None: only the final pretrain epoch is saved
+    return _launch_train(cfg, base_train, base_test, epochs=cfg.pretrain_epochs, phase="pretrain",
+                         save_every=None, run=pretrain_run_dir(cfg))
 
 
 def train(cfg: Config):
+    cfg = for_phase(cfg, "train")  # fine-tune lr, wd and smoothing
     seed_everything(get_seed(cfg, "train"))
 
     # fail before loading any data if there is no pretrained model

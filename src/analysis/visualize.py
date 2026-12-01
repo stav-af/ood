@@ -61,9 +61,11 @@ def collate_results(results_dir):
     for csv_path in Path(results_dir).rglob("per_class.csv"):
         df = pd.read_csv(csv_path)
 
-        # <runs-dir>/<model>/<run>/results/per_class.csv
-        df["run"] = csv_path.parent.parent.name
-        df["model"] = csv_path.parent.parent.parent.name
+        # <runs-dir>/<model>/<pretrain run>/<run>/results/per_class.csv
+        run = csv_path.parent.parent
+        df["run"] = run.name
+        df["pretrain"] = run.parent.name
+        df["model"] = run.parent.parent.name
 
         frames.append(df)
 
