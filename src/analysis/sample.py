@@ -158,13 +158,15 @@ if __name__ == "__main__":
     parser.add_argument("--out-dir", default="visualizations/examples")
     parser.add_argument("--per-class", type=int, default=100)
     parser.add_argument("--seed", type=int, help="sets the data and ReX seeds")
+    parser.add_argument("--checkpoint", required=True,
+                        help="e.g. runs/vit_base_patch16_224/junk0.2-d0-t42/checkpoints/epoch_060.pth")
     args = parser.parse_args()
     cfg = Config(seed=args.seed)
     seed_everything(get_seed(cfg, "data"))
-    
+
     print("loading model")
     model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
-    state = torch.load(f"models/ood_59.pth", map_location = "cpu", weights_only=False)
+    state = torch.load(args.checkpoint, map_location = "cpu", weights_only=False)
     
     print("sending model to device")
     model.load_state_dict(state)

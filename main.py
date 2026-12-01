@@ -1,5 +1,4 @@
 import argparse
-import os
 from dataclasses import asdict, fields, replace
 
 import torch
@@ -11,8 +10,9 @@ from src.analysis.evaluate import measure
 from src.config import Config
 from src.data import get_mixed_dataset
 from src.utils.device import DEVICES, get_device
-from src.utils.naming import pretrained_model_location, results_location
+from src.utils.naming import list_checkpoints, pretrain_run_dir, results_path, run_dir
 from src.utils.precision import PRECISIONS, resolve_precision
+from src.utils.runs import start_run
 from src.utils.seed import DEFAULT_SEEDS, get_seed
 
 
@@ -66,8 +66,7 @@ def _config_flags():
     training = flags.add_argument_group("training")
     training.add_argument("--model", help="timm model name")
     training.add_argument("--pretrain-epochs", type=positive_int)
-    training.add_argument("--epochs", type=positive_int,
-                          help="fine-tune epochs; also sets which checkpoints measure loads")
+    training.add_argument("--epochs", type=positive_int, help="fine-tune epochs")
     training.add_argument("--save-every", type=positive_int,
                           help="save a checkpoint every N fine-tune epochs")
     training.add_argument("--lr", type=float, help="learning rate")
@@ -106,6 +105,15 @@ def _config_flags():
     system = flags.add_argument_group("system")
     system.add_argument("--device", choices=DEVICES, help="default: auto")
 
+    runs = flags.add_argument_group("runs", "where outputs go: <runs-dir>/<model>/<run>/")
+    runs.add_argument("--runs-dir", help="root folder for runs (default: runs)")
+    runs.add_argument("--run-name",
+                      help="fine-tune run that train writes and measure reads "
+                           "(default: built from junk fraction and seeds, e.g. junk0.2-d0-t42)")
+    runs.add_argument("--init-from",
+                      help="pretrain run folder that pretrain writes and train starts from "
+                           "(default: <runs-dir>/<model>/pretrain-e<pretrain epochs>-s<train seed>)")
+
     flags.add_argument("--dry-run", action="store_true",
                        help="print the resolved config and paths, then exit")
 
@@ -132,8 +140,8 @@ def print_dry_run(cfg: Config, task):
         name, scaling = resolve_precision(cfg, phase, device)
         print(f"{phase} on {device}: precision {name}, "
               f"gradient scaling {'on' if scaling else 'off'}")
-    print(f"pretrained checkpoint: {pretrained_model_location(cfg)}")
-    print(f"results folder: {results_location(cfg)}")
+    print(f"pretrain run: {pretrain_run_dir(cfg)}")
+    print(f"fine-tune run: {run_dir(cfg)}")
 
 
 def parse_args(argv=None):
@@ -151,22 +159,25 @@ def parse_args(argv=None):
 
 
 def main(cfg: Config, task):
-    job_id = os.environ.get("JOB_ID", "local")
-    assert job_id, "No job ID"
-
     device = get_device(cfg)  # fail now, before any data is loaded
 
-    os.makedirs(f"models/{cfg.model}", exist_ok=True)
-
     match task:
-        case "pretrain": pretrain(cfg)
-        case "train": train(cfg)
+        case "pretrain":
+            start_run(pretrain_run_dir(cfg), cfg, "pretrain")
+            pretrain(cfg)
+        case "train":
+            start_run(run_dir(cfg), cfg, "train", init_from=pretrain_run_dir(cfg))
+            train(cfg)
         case "measure":
-            for i in range(cfg.epochs):
+            run = run_dir(cfg)
+            start_run(run, cfg, "measure")
+
+            # every checkpoint the run saved, 0 (the starting weights) to the last
+            for epoch, checkpoint in list_checkpoints(run):
                 _, mix_test = get_mixed_dataset(cfg)
-                
-                model = load_model(cfg, epoch=i)
-                measure(cfg, model, mix_test, idx=str(i))
+
+                model = load_model(cfg, checkpoint)
+                measure(cfg, model, mix_test, results_path(run), idx=str(epoch))
 
                 del model
                 if device == "cuda":

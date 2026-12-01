@@ -33,7 +33,7 @@ Flags go after the task name:
 
 `python3 main.py train --lr 1e-3 --epochs 10`
 
-To check the settings without running anything, add `--dry-run`. It prints the resolved config, the pretrained checkpoint path and the results folder:
+To check the settings without running anything, add `--dry-run`. It prints the resolved config and the pretrain and fine-tune run folders:
 
 `python3 main.py train --lr 1e-3 --dry-run`
 
@@ -57,7 +57,7 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | --- | --- | --- |
 | `--model` | `vit_base_patch16_224` | timm model name |
 | `--pretrain-epochs` | `12` | Pretraining epochs |
-| `--epochs` | `60` | Fine-tuning epochs; also sets which checkpoints `measure` loads |
+| `--epochs` | `60` | Fine-tuning epochs |
 | `--save-every` | `1` | Save a checkpoint every N fine-tuning epochs |
 | `--lr` | `3e-4` | Learning rate |
 | `--wd` | `0.05` | Weight decay |
@@ -114,17 +114,46 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--rex-threshold` | `0.5` | ReX minimum confidence threshold |
 | `--rex-batch-size` | `128` | ReX batch size |
 
+### Runs
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--runs-dir` | `runs` | Root folder for all runs |
+| `--run-name` | built from the junk fraction and seeds, e.g. `junk0.2-d0-t42` | The fine-tune run that `train` writes and `measure` reads |
+| `--init-from` | `<runs-dir>/<model>/pretrain-e<pretrain epochs>-s<train seed>` | The pretrain run folder that `pretrain` writes and `train` starts from |
+
+In default names, `s` is used when the seeds are equal (`--seed 7` gives `junk0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
+
 ## Outputs
 
-- Checkpoints: `models/<model>/pretrained.pth` and `models/<model>/epoch_<N>.pth`
-- Results: `results/<model>/<JOB_ID>/per_class.csv`, where `JOB_ID` is an environment variable that defaults to `local`
+Each run gets its own folder:
+
+```text
+runs/<model>/
+  pretrain-e12-s42/                 pretrain run
+    config.json
+    history.jsonl
+    checkpoints/epoch_012.pth
+  junk0.2-d0-t42/                   fine-tune run
+    config.json
+    history.jsonl
+    checkpoints/epoch_000.pth       copy of the pretrain checkpoint it started from
+                epoch_001.pth ...
+    results/per_class.csv
+```
+
+- `config.json` is written once, when the run starts. It holds every setting that affects results, with the seeds filled in. A pretrain run leaves out the junk, fine-tune and measure settings. A fine-tune run also records `init_from` and a copy of that pretrain run's `config.json`.
+- `history.jsonl` gets one line per command run on that folder: the task, time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
+- `measure` measures every checkpoint in `checkpoints/`, including 0.
+- `src/analysis/visualize.py` looks for `per_class.csv` files under `runs/` (`--results-dir`).
+- `src/analysis/sample.py` takes the checkpoint to explain with `--checkpoint`.
 
 ## Things to watch for
 
-- **Flags are not saved between commands.** Pass `measure` the same `--model` and `--epochs` you trained with.
-- **Checkpoints can be overwritten.** The checkpoint folder depends only on the model name, so another run with the same model overwrites them, even if other flags differ.
-- **Results are appended.** Running `measure` again with the same model and `JOB_ID` adds rows to the existing CSV.
-- **`measure` needs every checkpoint.** It loads 0 (the pretrained model) to `epochs - 1`, so it fails if `--save-every` above 1 left gaps. The final epoch's checkpoint is not measured.
+- **Flags are not read back from `config.json`.** To find the run, `measure` needs the same `--model`, `--junk-fraction` and seeds you trained with, or the same `--run-name`.
+- **Runs with the same name share a folder.** Changing a setting that isn't in the name, such as `--lr`, writes into the existing run and overwrites its checkpoints. Give it a different `--run-name`.
+- **Results are appended.** Running `measure` again on a run adds rows to its `per_class.csv`.
+- **The last epoch is only saved if it is a multiple of `--save-every`.**
 
 ## TODO:
 

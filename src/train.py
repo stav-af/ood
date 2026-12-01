@@ -7,7 +7,8 @@ import timm
 from tqdm import tqdm
 
 from src.data import get_base, get_mixed_dataset
-from src.utils.naming import model_location, pretrained_model_location
+from src.utils.naming import checkpoint_path, latest_checkpoint, pretrain_run_dir, run_dir
+from src.utils.runs import copy_checkpoint, save_checkpoint
 from src.utils.load import load_model
 from src.utils.device import get_device
 from src.utils.precision import autocast, resolve_precision
@@ -35,7 +36,7 @@ def evaluate(cfg: Config, model, test_loader, *, device, precision, criterion=No
 
 
 
-def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, epochs=None, save_every=1, *, phase):
+def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, epochs=None, save_every=1, *, phase, run=None):
     if epochs is None:
         epochs = cfg.epochs
 
@@ -85,10 +86,10 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
         print(f"  val_loss={val_loss:.4f}  val_acc={val_acc*100:.2f}%")
 
         if save_every is not None and epoch % save_every == 0:
-            torch.save(model.state_dict(), model_location(cfg, epoch))
+            save_checkpoint(model, checkpoint_path(run, epoch))
 
 
-def _launch_train(cfg: Config, train, test, *, phase, save_every, model=None, epochs=None):
+def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, model=None, epochs=None):
     print("Begin training task")
     device = get_device(cfg)
 
@@ -99,7 +100,7 @@ def _launch_train(cfg: Config, train, test, *, phase, save_every, model=None, ep
         print(f"Sending model to {device}")
         model.to(device)
     
-    _train(cfg, model, train, test, epochs, save_every=save_every, phase=phase)
+    _train(cfg, model, train, test, epochs, save_every=save_every, phase=phase, run=run)
     return model
 
 
@@ -107,9 +108,9 @@ def pretrain(cfg: Config):
     seed_everything(get_seed(cfg, "train"))
 
     base_train, base_test = get_base(cfg)
-    
+
     model = _launch_train(cfg, base_train, base_test, epochs=cfg.pretrain_epochs, phase="pretrain", save_every=None)
-    torch.save(model.state_dict(), pretrained_model_location(cfg))
+    save_checkpoint(model, checkpoint_path(pretrain_run_dir(cfg), cfg.pretrain_epochs))
 
     return model
 
@@ -117,8 +118,15 @@ def pretrain(cfg: Config):
 def train(cfg: Config):
     seed_everything(get_seed(cfg, "train"))
 
+    # fail before loading any data if there is no pretrained model
+    start = latest_checkpoint(pretrain_run_dir(cfg))
+
     mix_train, mix_test = get_mixed_dataset(cfg)
 
-    model = _launch_train(cfg, mix_train, mix_test, model=load_model(cfg), phase="train", save_every=cfg.save_every)
+    run = run_dir(cfg)
+    copy_checkpoint(start, checkpoint_path(run, 0))  # checkpoint 0: the starting weights
+
+    model = _launch_train(cfg, mix_train, mix_test, model=load_model(cfg, start), phase="train",
+                          save_every=cfg.save_every, run=run)
     return model
 

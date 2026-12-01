@@ -61,8 +61,9 @@ def collate_results(results_dir):
     for csv_path in Path(results_dir).rglob("per_class.csv"):
         df = pd.read_csv(csv_path)
 
-        df["job_id"] = csv_path.parent.name
-        df["model"] = csv_path.parent.parent.name
+        # <runs-dir>/<model>/<run>/results/per_class.csv
+        df["run"] = csv_path.parent.parent.name
+        df["model"] = csv_path.parent.parent.parent.name
 
         frames.append(df)
 
@@ -285,7 +286,7 @@ def visualize(results_dir, out_dir):
     if "class" in overall.columns:
         overall = overall[overall["class"].astype(str) == "overall"].copy()
 
-    overall = overall.sort_values(["idx", "job_id", "source_file"])
+    overall = overall.sort_values(["idx", "run", "source_file"])
 
     save_scatter_fit(
         overall,
@@ -330,7 +331,7 @@ def visualize(results_dir, out_dir):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--results-dir", default="results")
+    parser.add_argument("--results-dir", default="runs")
     parser.add_argument("--out-dir", default="visualizations")
     args = parser.parse_args()
     cfg = Config()

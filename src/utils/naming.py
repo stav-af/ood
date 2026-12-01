@@ -1,22 +1,78 @@
-import os
+"""Where a run's files go. Nothing here reads or writes files.
+
+runs/<model>/
+  pretrain-e12-s42/          one pretrain run (see pretrain_run_dir)
+    config.json
+    history.jsonl
+    checkpoints/epoch_012.pth
+  junk0.2-d0-t42/            one fine-tune run (see run_dir)
+    config.json
+    history.jsonl
+    checkpoints/epoch_000.pth   copy of the pretrain checkpoint it started from
+                epoch_001.pth ...
+    results/per_class.csv
+"""
+import re
+from pathlib import Path
 
 from src.config import Config
+from src.utils.seed import get_seed
 
 
-def pretrained_model_location(cfg: Config, model_name=None):
-    if model_name is None:
-        model_name = cfg.model
-    return f"models/{model_name}/pretrained.pth"
+def model_runs_dir(cfg: Config):
+    return Path(cfg.runs_dir) / cfg.model
 
 
-def model_location(cfg: Config, checkpoint_number, model_name=None):
-    if model_name is None:
-        model_name = cfg.model
-    return f"models/{model_name}/epoch_{checkpoint_number}.pth"
+def _seed_part(cfg: Config, kinds):
+    seeds = [get_seed(cfg, kind) for kind in kinds]
+    if len(set(seeds)) == 1:
+        return f"s{seeds[0]}"
+    return "-".join(f"{kind[0]}{seed}" for kind, seed in zip(kinds, seeds))
 
 
-def results_location(cfg: Config, model_name=None):
-    if model_name is None:
-        model_name = cfg.model
-    job_id = os.environ.get("JOB_ID", "local")
-    return f"results/{model_name}/{job_id}"
+def default_pretrain_name(cfg: Config):
+    # pretraining never sees junk, so the junk settings are not in the name
+    return f"pretrain-e{cfg.pretrain_epochs}-{_seed_part(cfg, ['train'])}"
+
+
+def default_run_name(cfg: Config):
+    # :g prints 0.2 as "0.2" and 0.25 as "0.25", not "0.200000"
+    return f"junk{cfg.ood_mix:g}-{_seed_part(cfg, ['data', 'train'])}"
+
+
+def pretrain_run_dir(cfg: Config):
+    """The pretrain run: written by pretrain, read by train."""
+    if cfg.init_from is not None:
+        return Path(cfg.init_from)
+    return model_runs_dir(cfg) / default_pretrain_name(cfg)
+
+
+def run_dir(cfg: Config):
+    """The fine-tune run: written by train, read by measure."""
+    return model_runs_dir(cfg) / (cfg.run_name or default_run_name(cfg))
+
+
+def checkpoint_path(run, epoch):
+    # zero-padded so the files sort in epoch order
+    return Path(run) / "checkpoints" / f"epoch_{epoch:03d}.pth"
+
+
+def list_checkpoints(run):
+    """[(epoch, path), ...] for the run's saved checkpoints, in epoch order."""
+    found = []
+    for path in (Path(run) / "checkpoints").glob("epoch_*.pth"):
+        match = re.fullmatch(r"epoch_(\d+)\.pth", path.name)
+        if match:
+            found.append((int(match.group(1)), path))
+    return sorted(found)
+
+
+def latest_checkpoint(run):
+    checkpoints = list_checkpoints(run)
+    if not checkpoints:
+        raise FileNotFoundError(f"no checkpoints in {Path(run) / 'checkpoints'}")
+    return checkpoints[-1][1]
+
+
+def results_path(run):
+    return Path(run) / "results" / "per_class.csv"

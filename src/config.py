@@ -38,6 +38,11 @@ class Config:
     # system
     device: str = "auto"
 
+    # runs (folder layout: see src/utils/naming.py)
+    runs_dir: str = "runs"
+    run_name: str | None = None  # fine-tune run; None: built from junk fraction and seeds
+    init_from: str | None = None  # pretrain run folder; None: built from pretrain epochs and train seed
+
     # seeds (None: see get_seed in src/utils/seed.py)
     seed: int | None = None  # sets all three below
     data_seed: int | None = None
