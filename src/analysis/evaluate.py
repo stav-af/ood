@@ -78,7 +78,8 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
                 x_batch = x
 
             d = Data(
-                input=tensor_to_pil(x[0], mean=cfg.rex_mean, std=cfg.rex_std),
+                # only used if ReX saves or draws the image; the explanation uses d.data
+                input=tensor_to_pil(x, mean=cfg.norm_mean, std=cfg.norm_std),
                 model_shape=["N", 3, cfg.image_size, cfg.image_size],
                 device=device,
                 mode="RGB",

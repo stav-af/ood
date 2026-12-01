@@ -64,8 +64,8 @@ def stratified_indices(dataset, per_class=100, seed=0):
 def save_rex_example(cfg: Config, model, x, y, idx, out_dir, device):
     import matplotlib.pyplot as plt
 
-    mean = [0.5071, 0.4867, 0.4408]
-    std = [0.2675, 0.2565, 0.2761]
+    # undo the normalisation the data was loaded with
+    mean, std = cfg.norm_mean, cfg.norm_std
 
     label = class_name(y)
 

@@ -66,6 +66,3 @@ class Config:
     # measure (ReX)
     rex_threshold: float = 0.5
     rex_batch_size: int = 128
-    # used by measure to un-normalise images (CIFAR stats)
-    rex_mean: tuple[float, ...] = (0.5071, 0.4867, 0.4408)
-    rex_std: tuple[float, ...] = (0.2675, 0.2565, 0.2761)
