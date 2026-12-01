@@ -98,6 +98,10 @@ def _get_transforms(cfg: Config, mean, std):
     return train_tf, test_tf
 
 def _get_mean_std(cfg: Config, ds):
+    # UNUSED: returns cfg.norm_mean / cfg.norm_std straight away, so the code
+    # below (computing the stats from ds) never runs. Kept until Stav confirms
+    # which stats to use; see the stats loader in get_base.
+
     # for testing
     return cfg.norm_mean, cfg.norm_std
 
@@ -130,6 +134,12 @@ def get_ood(
         imagenet_root = cfg.imagenet_root
 
     print("Getting ImageNet")
+
+    # UNUSED: stats_tf, stats_train_base and stats_train_ds below were for
+    # computing ImageNet stats, which are no longer computed (mean, std come
+    # from cfg). Building stats_train_ds still filters all ImageNet train labels,
+    # which is slow. If removed, keep the try/except: it is also the check that
+    # ImageNet is installed.
     stats_tf = transforms.Compose([
         transforms.Resize(cfg.image_size),
         transforms.CenterCrop(cfg.image_size),
@@ -171,6 +181,10 @@ def get_base(cfg: Config, data_root=None):
         data_root = f"{cfg.data_root}/cifar"
 
     print("Loading CIFAR")
+
+    # UNUSED: stats_train_ds and loader below only feed _get_mean_std, which
+    # ignores them and returns cfg.norm_mean / cfg.norm_std. If removed, keep
+    # the try/except: it is also the check that CIFAR is installed.
     stats_tf = transforms.Compose([transforms.ToTensor()])
 
     try:

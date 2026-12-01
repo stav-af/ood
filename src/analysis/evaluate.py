@@ -69,6 +69,9 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
 
     for batch_x, batch_y in loader:
         for x, y in zip(batch_x, batch_y):
+            # x is already one image, [3, H, W]. squeeze(0) and the ndim check
+            # are left from when the loader gave one image per batch
+            # ([1, 3, H, W]); they no longer change anything.
             x = x.squeeze(0).to(device, non_blocking=True)
             y = y.to(device)
 

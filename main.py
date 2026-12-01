@@ -196,10 +196,12 @@ def main(cfg: Config, task):
             run = run_dir(cfg)
             start_run(run, cfg, "measure")
 
+            # built once: the data seed fixes which images are in it, so every
+            # checkpoint is measured on the same images
+            _, mix_test = get_mixed_dataset(cfg)
+
             # every checkpoint the run saved, 0 (the starting weights) to the last
             for epoch, checkpoint in list_checkpoints(run):
-                _, mix_test = get_mixed_dataset(cfg)
-
                 model = load_model(cfg, checkpoint)
                 measure(cfg, model, mix_test, results_path(run), idx=str(epoch))
 
