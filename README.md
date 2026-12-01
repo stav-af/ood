@@ -33,7 +33,7 @@ Flags go after the task name:
 
 `python3 main.py train --lr 1e-3 --epochs 10`
 
-To check the settings without running anything, add `--dry-run`. It prints the resolved config, the pretrained checkpoint path and the results folder:
+To check the settings without running anything, add `--dry-run`. It prints the resolved config and the pretrain and fine-tune run folders:
 
 `python3 main.py train --lr 1e-3 --dry-run`
 
@@ -57,12 +57,14 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | --- | --- | --- |
 | `--model` | `vit_base_patch16_224` | timm model name |
 | `--pretrain-epochs` | `12` | Pretraining epochs |
-| `--epochs` | `60` | Fine-tuning epochs; also sets which checkpoints `measure` loads |
+| `--epochs` | `60` | Fine-tuning epochs |
 | `--save-every` | `1` | Save a checkpoint every N fine-tuning epochs |
-| `--lr` | `3e-4` | Learning rate |
-| `--wd` | `0.05` | Weight decay |
-| `--train-label-smoothing` | `0.1` | Label smoothing for the training loss |
+| `--lr` | `3e-4` | Learning rate, for both pretrain and train |
+| `--wd` | `0.05` | Weight decay, for both pretrain and train |
+| `--train-label-smoothing` | `0.1` | Label smoothing for the training loss, for both pretrain and train |
 | `--val-label-smoothing` | `0.01` | Label smoothing for the validation loss |
+
+`--lr`, `--wd` and `--train-label-smoothing` each have `.pretrain` and `.train` versions that override them for one phase, for example `--lr.train 1e-3`. A fine-tune setting doesn't change which pretrain run is used.
 
 ### Precision
 
@@ -93,12 +95,13 @@ Asking for a device that isn't available stops with an error.
 
 | Flag | Default | Controls |
 | --- | --- | --- |
-| `--seed` | not set | Sets all three seeds below |
+| `--seed` | not set | Sets all four seeds below |
 | `--data-seed` | `0` | Which images are mixed and measured |
-| `--train-seed` | `42` | Model initialisation, shuffling, augmentation and dropout |
+| `--pretrain-seed` | `42` | Pretraining's initialisation, shuffling, augmentation and dropout |
+| `--train-seed` | `42` | The same for fine-tuning |
 | `--rex-seed` | `0` | ReX's explanation search |
 
-A specific flag wins over `--seed`. For example, to repeat training with new seeds while keeping the same images and ReX seed:
+A specific flag wins over `--seed`. For example, to repeat fine-tuning with a new seed from the same pretrained model, the same images and the same ReX seed:
 
 `python3 main.py all --train-seed 1`
 
@@ -114,17 +117,148 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--rex-threshold` | `0.5` | ReX minimum confidence threshold |
 | `--rex-batch-size` | `128` | ReX batch size |
 
+### Runs
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--runs-dir` | `runs` | Root folder for all runs |
+| `--init-from` | `<runs-dir>/<model>/pretrain-e<pretrain epochs>-s<pretrain seed>` | The pretrain run folder that `pretrain` writes and `train` starts from |
+| `--run-name` | built from the junk fraction and seeds, e.g. `junk0.2-d0-t42` | The fine-tune run, inside the pretrain run, that `train` writes and `measure` reads |
+| `--overwrite` | off | Replace a run that has different settings, or rerun a finished one |
+
+In default fine-tune names, `s` is used when the data and train seeds are equal (`--seed 7` gives `junk0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
+
 ## Outputs
 
-- Checkpoints: `models/<model>/pretrained.pth` and `models/<model>/epoch_<N>.pth`
-- Results: `results/<model>/<JOB_ID>/per_class.csv`, where `JOB_ID` is an environment variable that defaults to `local`
+Each pretrain run has its own folder, and each fine-tune run sits inside the pretrain run it started from:
+
+```text
+runs/<model>/
+  pretrain-e12-s42/                 pretrain run
+    config.json
+    history.jsonl
+    checkpoints/epoch_012.pth
+    junk0.2-d0-t42/                 fine-tune run started from it
+      config.json
+      history.jsonl
+      checkpoints/epoch_000.pth     copy of the pretrain checkpoint it started from
+                  epoch_001.pth ...
+      results/per_class.csv
+    junk0.5-d0-t42/                 another fine-tune of the same pretrain
+  pretrain-e30-s42/
+    junk0.2-d0-t42/                 same fine-tune settings, different pretrain
+```
+
+- `config.json` is written when the run starts. `settings` holds what changes the trained model: model, image size, normalisation, batch size, epochs, lr, weight decay, label smoothing, precision (resolved, so `auto` is stored as `fp16` or `fp32`), seeds, and for a fine-tune the junk fraction and junk label. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every`. A fine-tune also stores `init_from` and a copy of its pretrain run's `config.json`.
+- `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
+- The last epoch is always saved. `--save-every` adds checkpoints in between. A pretrain run saves only its last epoch.
+- `measure` measures every checkpoint in `checkpoints/`, including 0.
+- `src/analysis/visualize.py` looks for `per_class.csv` files under `runs/` (`--results-dir`).
+- `src/analysis/sample.py` takes the checkpoint to explain with `--checkpoint`.
+
+### Reusing and protecting runs
+
+Before `pretrain` or `train` starts, it compares its `settings` with the run folder's `config.json`:
+
+| Folder | What happens |
+| --- | --- |
+| Doesn't exist | The run starts |
+| Same settings, finished (last checkpoint saved) | Skipped: the finished run is reused. `all` only retrains what's missing |
+| Same settings, not finished | Its checkpoints and results are deleted and it starts again |
+| Different settings | Stops and lists the differences. Use `--run-name` or `--init-from` for a new run, or `--overwrite` |
+| Any, with `--overwrite` | Its checkpoints, results and `config.json` are deleted and it starts again |
+
+`--overwrite` refuses to replace a pretrain run that has fine-tune runs inside it, since their checkpoint 0 came from it. Delete those first.
+
+`measure` stops if the run was trained with different settings from the ones given, except precision, so a GPU run can be measured on the CPU.
+
+`num_workers` isn't compared, but in this code it does change which random augmentations each image gets.
+
+## Running experiments
+
+Pretraining is the expensive part, so train each pretrain once and start as many fine-tunes from it as you need. Add `--dry-run` to any command to see which folders it will use before running it.
+
+### One full run
+
+```bash
+python3 main.py all
+```
+
+This creates `runs/vit_base_patch16_224/pretrain-e12-s42/`, then `runs/vit_base_patch16_224/pretrain-e12-s42/junk0.2-d0-t42/` inside it, and measures every saved checkpoint. Running the same command again retrains nothing: both runs are finished, so only `measure` runs again.
+
+### Several fine-tunes from one pretrain
+
+Change only fine-tune settings and the same pretrain run is reused. Each fine-tune gets its own folder inside it:
+
+```bash
+python3 main.py all --junk-fraction 0.5   # → pretrain-e12-s42/junk0.5-d0-t42/
+python3 main.py all --train-seed 1        # → pretrain-e12-s42/junk0.2-d0-t1/
+python3 main.py all --train-seed 2        # → pretrain-e12-s42/junk0.2-d0-t2/
+```
+
+Fine-tune settings are `--junk-fraction`, `--epochs`, `--train-seed`, `--data-seed`, `--precision.train`, and the `.train` versions of `--lr`, `--wd` and `--train-label-smoothing`. `--lr` without `.train` changes both phases, so it needs a new pretrain.
+
+### A different pretrain
+
+Change a pretrain setting and a new pretrain run is made, with its own fine-tunes inside it:
+
+```bash
+python3 main.py all --pretrain-epochs 30   # → pretrain-e30-s42/junk0.2-d0-t42/
+python3 main.py all --pretrain-seed 7      # → pretrain-e12-s7/junk0.2-d0-t42/
+```
+
+Pretrain settings that aren't in the folder name, such as `--lr.pretrain` or `--precision.pretrain`, need a new folder name, because the existing pretrain run will refuse them:
+
+```bash
+python3 main.py all --lr.pretrain 1e-3 --init-from runs/vit_base_patch16_224/pretrain-e12-lr1e-3
+```
+
+### A fine-tune setting that isn't in the name
+
+The default fine-tune name only includes the junk fraction and seeds. To try, say, another fine-tune learning rate next to the existing run, name it:
+
+```bash
+python3 main.py all --lr.train 1e-3 --run-name junk0.2-lr1e-3
+```
+
+Without `--run-name`, it stops and lists the difference, so the existing run is never overwritten by mistake.
+
+### Starting from someone else's pretrain
+
+`--init-from` takes any pretrain run folder:
+
+```bash
+python3 main.py train --init-from /shared/runs/vit_base_patch16_224/pretrain-e12-s42
+```
+
+The fine-tune is written inside that folder, so you need write access there.
+
+### Measuring again
+
+`measure` finds the run from the same flags you trained with:
+
+```bash
+python3 main.py measure --lr.train 1e-3 --run-name junk0.2-lr1e-3
+```
+
+If a flag is missing or different, it stops and lists the difference instead of measuring the wrong run.
+
+### Finding out what a run is
+
+- The folder path gives the model, pretrain run and fine-tune run.
+- `config.json` has every setting that affects the trained model, plus the pretrain run's settings for a fine-tune.
+- `history.jsonl` lists every command run on that folder, with the git commit, so you can see which code produced it.
+- To compare runs, read the `config.json` files under `runs/`. Every `per_class.csv` is in a folder whose `config.json` describes it.
+
+### Starting again
+
+- `--overwrite` replaces a fine-tune run, or a pretrain run with no fine-tunes inside it.
+- To redo a pretrain that has fine-tunes, delete its folder (`rm -r runs/<model>/pretrain-e12-s42`). This deletes its fine-tunes too.
 
 ## Things to watch for
 
-- **Flags are not saved between commands.** Pass `measure` the same `--model` and `--epochs` you trained with.
-- **Checkpoints can be overwritten.** The checkpoint folder depends only on the model name, so another run with the same model overwrites them, even if other flags differ.
-- **Results are appended.** Running `measure` again with the same model and `JOB_ID` adds rows to the existing CSV.
-- **`measure` needs every checkpoint.** It loads 0 (the pretrained model) to `epochs - 1`, so it fails if `--save-every` above 1 left gaps. The final epoch's checkpoint is not measured.
+- **Flags are not read back from `config.json`.** `measure` needs the same flags you trained with, both to find the run and to pass the settings check.
+- **Results are appended.** Running `measure` again on a run adds rows to its `per_class.csv`.
 
 ## TODO:
 

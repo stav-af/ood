@@ -8,15 +8,11 @@ from rex_xai.lib import ReX
 from rex_xai.input.input_data import Data
 
 from src.data import stratified_subset
-from src.utils.naming import results_location
 from src.config import Config
 from src.utils.device import get_device
 from src.utils.seed import get_seed, seed_everything
 
 from PIL import Image
-
-job_id = os.environ.get("JOB_ID", "local")
-assert job_id, "No job ID"
 
 
 def tensor_to_pil(x, mean, std):
@@ -44,7 +40,7 @@ def record(data, path="results/ood.csv"):
         writer.writerow(data)
 
 
-def measure(cfg: Config, model, data, n_samples=None, idx=""):
+def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
     if n_samples is None:
         n_samples = cfg.test_size
 
@@ -149,5 +145,5 @@ def measure(cfg: Config, model, data, n_samples=None, idx=""):
                 "correct": cls_correct,
                 "total": cls_total,
             },
-            f"{results_location(cfg)}/per_class.csv",
+            out_csv,
         )

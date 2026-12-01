@@ -7,17 +7,23 @@ from src.config import Config
 
 
 # data: which images are mixed, measured and sampled
-# train: model initialisation, shuffling, augmentation, dropout
+# pretrain: pretraining's initialisation, shuffling, augmentation, dropout
+# train: the same for fine-tuning
 # rex: ReX's explanation search
-DEFAULT_SEEDS = {"data": 0, "train": 42, "rex": 0}
+DEFAULT_SEEDS = {"data": 0, "pretrain": 42, "train": 42, "rex": 0}
 
 
 def get_seed(cfg: Config, kind):
-    """Return the "data", "train" or "rex" seed.
+    """Return the "data", "pretrain", "train" or "rex" seed.
 
     The specific setting wins, then cfg.seed, then the default for that kind.
     """
-    specific = {"data": cfg.data_seed, "train": cfg.train_seed, "rex": cfg.rex_seed}[kind]
+    specific = {
+        "data": cfg.data_seed,
+        "pretrain": cfg.pretrain_seed,
+        "train": cfg.train_seed,
+        "rex": cfg.rex_seed,
+    }[kind]
 
     for value in (specific, cfg.seed):
         if value is not None:
