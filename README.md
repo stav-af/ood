@@ -91,13 +91,20 @@ Asking for a device that isn't available stops with an error.
 
 ### Seeds
 
-| Flag | Default | Meaning |
+| Flag | Default | Controls |
 | --- | --- | --- |
-| `--mix-seed` | `0` | Which images go into the mixed set |
-| `--subset-seed` | `0` | Which images are measured |
-| `--rex-seed` | `0` | ReX's random seed |
+| `--seed` | not set | Sets all three seeds below |
+| `--data-seed` | `0` | Which images are mixed and measured |
+| `--train-seed` | `42` | Model initialisation, shuffling, augmentation and dropout |
+| `--rex-seed` | `0` | ReX's explanation search |
 
-Model initialisation, shuffling and augmentation are not seeded yet, so two training runs with the same flags can give different results.
+A specific flag wins over `--seed`. For example, to repeat training with new seeds while keeping the same images and ReX seed:
+
+`python3 main.py all --train-seed 1`
+
+Seeds must be from 0 to 2**32 - 1. `--dry-run` shows the seeds in use. Each task seeds itself, so running tasks one at a time uses the same seeds as `all`.
+
+The same seed doesn't guarantee identical results on a GPU, or across different hardware or library versions. Changing `--num-workers` also changes the random augmentations.
 
 ### Measure
 

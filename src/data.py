@@ -7,6 +7,7 @@ from collections import defaultdict
 from tqdm import tqdm
 
 from src.config import Config
+from src.utils.seed import get_seed, make_generator
 
 IN_CIFAR_CLASSES = [
     0, 1, 2, 3, 4, 5, 6, 107, 118, 119, 120, 121, 122, 124, 147, 148, 150,
@@ -38,6 +39,9 @@ def _dataloader_kwargs(cfg: Config):
         "num_workers": cfg.num_workers,
         "pin_memory": True,
         "persistent_workers": (cfg.num_workers > 0),
+        # a new generator for each loader, so its shuffle order (and the seeds
+        # PyTorch gives its workers) don't depend on other uses of randomness
+        "generator": make_generator(get_seed(cfg, "train")),
     }
 
 
@@ -241,8 +245,8 @@ def get_mixed_dataset(cfg: Config):
     base_train, base_test = get_base(cfg)
     ood_train, ood_test = get_ood(cfg)
 
-    mix_train = mix_datasets(cfg, base_train, ood_train, p=cfg.ood_mix, seed=cfg.mix_seed)
-    mix_test = mix_datasets(cfg, base_test, ood_test, p=cfg.ood_mix, seed=cfg.mix_seed)
+    mix_train = mix_datasets(cfg, base_train, ood_train, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
+    mix_test = mix_datasets(cfg, base_test, ood_test, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
 
     return mix_train, mix_test
 
@@ -263,6 +267,7 @@ def stratified_subset(loader: DataLoader, n=100, seed=0):
         Subset(ds, indices),
         batch_size=loader.batch_size,
         shuffle=False,
+        generator=make_generator(seed),
         num_workers=loader.num_workers,
         pin_memory=loader.pin_memory,
     )

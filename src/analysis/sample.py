@@ -12,6 +12,7 @@ from src.analysis.evaluate import tensor_to_pil
 from src.data import get_base, get_ood
 from src.config import Config
 from src.utils.device import get_device
+from src.utils.seed import get_seed, seed_everything
 
 
 CIFAR100_LABELS = {
@@ -60,7 +61,7 @@ def stratified_indices(dataset, per_class=100, seed=0):
 
     return selected
 
-def save_rex_example(model, x, y, idx, out_dir, device):
+def save_rex_example(cfg: Config, model, x, y, idx, out_dir, device):
     import matplotlib.pyplot as plt
 
     mean = [0.5071, 0.4867, 0.4408]
@@ -82,7 +83,7 @@ def save_rex_example(model, x, y, idx, out_dir, device):
     rex = ReX(model, ["N", 3, 224, 224], device, "RGB")
     rex.args.minimum_confidence_threshold = 0.5
     rex.args.batch_size = 128
-    rex.args.seed = 0
+    rex.args.seed = get_seed(cfg, "rex")
 
     d = Data(
         input=tensor_to_pil(x, mean=mean, std=std),
@@ -141,24 +142,25 @@ def save_rex_example(model, x, y, idx, out_dir, device):
 
     print("saved", fname)
 
-def sample_rex_examples(cfg: Config, model, dataset, out_dir="visualizations/examples", per_class=100, seed=0):
+def sample_rex_examples(cfg: Config, model, dataset, out_dir="visualizations/examples", per_class=100):
     device = get_device(cfg)
     model.eval().to(device)
 
-    indices = stratified_indices(dataset, per_class=per_class, seed=seed)
+    indices = stratified_indices(dataset, per_class=per_class, seed=get_seed(cfg, "data"))
 
     for idx in indices:
         x, y = dataset[idx]
-        save_rex_example(model, x, y, idx, out_dir, device)
+        save_rex_example(cfg, model, x, y, idx, out_dir, device)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-dir", default="visualizations/examples")
     parser.add_argument("--per-class", type=int, default=100)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--seed", type=int, help="sets the data and ReX seeds")
     args = parser.parse_args()
-    cfg = Config()
+    cfg = Config(seed=args.seed)
+    seed_everything(get_seed(cfg, "data"))
     
     print("loading model")
     model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
@@ -173,7 +175,7 @@ if __name__ == "__main__":
     print("getting data")
     data, _ = get_ood(cfg)
 
-    generator = torch.Generator().manual_seed(args.seed)
+    generator = torch.Generator().manual_seed(get_seed(cfg, "data"))
     indices = torch.randperm(len(data), generator=generator)[:500].tolist()
     test = Subset(data, indices)
 
@@ -184,5 +186,4 @@ if __name__ == "__main__":
         test,
         out_dir=args.out_dir,
         per_class=10,
-        seed=args.seed,
     )

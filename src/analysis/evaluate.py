@@ -11,6 +11,7 @@ from src.data import stratified_subset
 from src.utils.naming import results_location
 from src.config import Config
 from src.utils.device import get_device
+from src.utils.seed import get_seed, seed_everything
 
 from PIL import Image
 
@@ -53,15 +54,17 @@ def measure(cfg: Config, model, data, n_samples=None, idx=""):
     if len(data) == 0:
         raise ValueError("Dataset is empty")
 
+    seed_everything(get_seed(cfg, "rex"))
+
     device = get_device(cfg)
     model.eval().to(device)
 
-    loader = stratified_subset(data, n_samples, seed=cfg.subset_seed)
+    loader = stratified_subset(data, n_samples, seed=get_seed(cfg, "data"))
 
     rex = ReX(model, ["N", 3, cfg.image_size, cfg.image_size], device, "RGB")
     rex.args.minimum_confidence_threshold = cfg.rex_threshold
     rex.args.batch_size = cfg.rex_batch_size
-    rex.args.seed = cfg.rex_seed
+    rex.args.seed = get_seed(cfg, "rex")
 
     results = []
 

@@ -38,16 +38,18 @@ class Config:
     # system
     device: str = "auto"
 
+    # seeds (None: see get_seed in src/utils/seed.py)
+    seed: int | None = None  # sets all three below
+    data_seed: int | None = None
+    train_seed: int | None = None
+    rex_seed: int | None = None
+
     # misc
-    seed: int = 42
-    mix_seed: int = 0
-    subset_seed: int = 0
     test_size: int = 100
 
     # measure (ReX)
     rex_threshold: float = 0.5
     rex_batch_size: int = 128
-    rex_seed: int = 0
     # used by measure to un-normalise images (CIFAR stats)
     rex_mean: tuple[float, ...] = (0.5071, 0.4867, 0.4408)
     rex_std: tuple[float, ...] = (0.2675, 0.2565, 0.2761)

@@ -13,6 +13,7 @@ from src.data import get_mixed_dataset
 from src.utils.device import DEVICES, get_device
 from src.utils.naming import pretrained_model_location, results_location
 from src.utils.precision import PRECISIONS, resolve_precision
+from src.utils.seed import DEFAULT_SEEDS, get_seed
 
 
 # avoid overloading filedescriptor count
@@ -37,6 +38,13 @@ def fraction(text):
     value = float(text)
     if not 0.0 <= value <= 1.0:
         raise argparse.ArgumentTypeError(f"must be between 0 and 1, got {value}")
+    return value
+
+
+def seed_value(text):
+    value = int(text)
+    if not 0 <= value < 2**32:  # NumPy's accepted range
+        raise argparse.ArgumentTypeError(f"must be from 0 to 2**32 - 1, got {value}")
     return value
 
 
@@ -80,9 +88,14 @@ def _config_flags():
                            help="force scaling on or off (default: on only for fp16)")
 
     seeds = flags.add_argument_group("seeds")
-    seeds.add_argument("--mix-seed", type=int, help="which images are mixed")
-    seeds.add_argument("--subset-seed", type=int, help="which images are measured")
-    seeds.add_argument("--rex-seed", type=int)
+    seeds.add_argument("--seed", type=seed_value,
+                       help="sets the data, train and rex seeds")
+    seeds.add_argument("--data-seed", type=seed_value,
+                       help="which images are mixed and measured (default: 0)")
+    seeds.add_argument("--train-seed", type=seed_value,
+                       help="model init, shuffling, augmentation, dropout (default: 42)")
+    seeds.add_argument("--rex-seed", type=seed_value,
+                       help="ReX's explanation search (default: 0)")
 
     measuring = flags.add_argument_group("measure")
     measuring.add_argument("--n-samples", dest="test_size", type=positive_int,
@@ -112,6 +125,8 @@ def print_dry_run(cfg: Config, task):
     print(f"task: {task}")
     for name, value in asdict(cfg).items():
         print(f"{name} = {value!r}")
+    print("seeds in use: "
+          + ", ".join(f"{kind} {get_seed(cfg, kind)}" for kind in DEFAULT_SEEDS))
     device = get_device(cfg)
     for phase in ("pretrain", "train"):
         name, scaling = resolve_precision(cfg, phase, device)

@@ -11,6 +11,7 @@ from src.utils.naming import model_location, pretrained_model_location
 from src.utils.load import load_model
 from src.utils.device import get_device
 from src.utils.precision import autocast, resolve_precision
+from src.utils.seed import get_seed, seed_everything
 
 from src.config import Config
 
@@ -103,6 +104,8 @@ def _launch_train(cfg: Config, train, test, *, phase, save_every, model=None, ep
 
 
 def pretrain(cfg: Config):
+    seed_everything(get_seed(cfg, "train"))
+
     base_train, base_test = get_base(cfg)
     
     model = _launch_train(cfg, base_train, base_test, epochs=cfg.pretrain_epochs, phase="pretrain", save_every=None)
@@ -112,6 +115,8 @@ def pretrain(cfg: Config):
 
 
 def train(cfg: Config):
+    seed_everything(get_seed(cfg, "train"))
+
     mix_train, mix_test = get_mixed_dataset(cfg)
 
     model = _launch_train(cfg, mix_train, mix_test, model=load_model(cfg), phase="train", save_every=cfg.save_every)
