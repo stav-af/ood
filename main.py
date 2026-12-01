@@ -1,5 +1,6 @@
 import argparse
 import os
+from dataclasses import asdict, fields, replace
 
 import torch
 import torch.multiprocessing
@@ -9,6 +10,7 @@ from src.train import pretrain, train
 from src.analysis.evaluate import measure
 from src.config import Config
 from src.data import get_mixed_dataset
+from src.utils.naming import pretrained_model_location, results_location
 
 
 # avoid overloading filedescriptor count
@@ -22,14 +24,91 @@ TASKS = {
 }
 
 
+def positive_int(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
+def fraction(text):
+    value = float(text)
+    if not 0.0 <= value <= 1.0:
+        raise argparse.ArgumentTypeError(f"must be between 0 and 1, got {value}")
+    return value
+
+
+def _config_flags():
+    """Flags shared by every task. Each dest is the name of a Config field.
+
+    All default to None ("not given"), so only supplied flags override Config.
+    """
+    flags = argparse.ArgumentParser(add_help=False)
+
+    data = flags.add_argument_group("data")
+    data.add_argument("--data-root", help="folder holding the cifar subfolder")
+    data.add_argument("--imagenet-root", help="ImageNet folder")
+    data.add_argument("--num-workers", type=int, help="DataLoader worker processes")
+    data.add_argument("--batch-size", type=positive_int)
+    data.add_argument("--junk-fraction", dest="ood_mix", type=fraction,
+                      help="share of the mixed set that is OOD")
+
+    training = flags.add_argument_group("training")
+    training.add_argument("--model", help="timm model name")
+    training.add_argument("--pretrain-epochs", type=positive_int)
+    training.add_argument("--epochs", type=positive_int,
+                          help="fine-tune epochs; also sets which checkpoints measure loads")
+    training.add_argument("--save-every", type=positive_int,
+                          help="save a checkpoint every N fine-tune epochs")
+    training.add_argument("--lr", type=float, help="learning rate")
+    training.add_argument("--wd", type=float, help="weight decay")
+    training.add_argument("--train-label-smoothing", type=fraction)
+    training.add_argument("--val-label-smoothing", type=fraction)
+
+    seeds = flags.add_argument_group("seeds")
+    seeds.add_argument("--mix-seed", type=int, help="which images are mixed")
+    seeds.add_argument("--subset-seed", type=int, help="which images are measured")
+    seeds.add_argument("--rex-seed", type=int)
+
+    measuring = flags.add_argument_group("measure")
+    measuring.add_argument("--n-samples", dest="test_size", type=positive_int,
+                           help="number of images to measure")
+    measuring.add_argument("--rex-threshold", type=fraction)
+    measuring.add_argument("--rex-batch-size", type=positive_int)
+
+    flags.add_argument("--dry-run", action="store_true",
+                       help="print the resolved config and paths, then exit")
+
+    return flags
+
+
+def build_config(args):
+    overrides = {
+        f.name: getattr(args, f.name)
+        for f in fields(Config)
+        if getattr(args, f.name, None) is not None
+    }
+    return replace(Config(), **overrides)
+
+
+def print_dry_run(cfg: Config, task):
+    print(f"task: {task}")
+    for name, value in asdict(cfg).items():
+        print(f"{name} = {value!r}")
+    print(f"pretrained checkpoint: {pretrained_model_location(cfg)}")
+    print(f"results folder: {results_location(cfg)}")
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Train-test loop for models with OOD classes"
     )
     subparsers = parser.add_subparsers(dest="task", metavar="task", required=True)
 
+    config_flags = _config_flags()
     for name, help_text in TASKS.items():
-        subparsers.add_parser(name, help=help_text, description=help_text)
+        subparsers.add_parser(name, help=help_text, description=help_text,
+                              parents=[config_flags])
 
     return parser.parse_args(argv)
 
@@ -64,4 +143,9 @@ def main(cfg: Config, task):
 
 if __name__ == "__main__":
     args = parse_args()
-    main(Config(), args.task)
+    cfg = build_config(args)
+
+    if args.dry_run:
+        print_dry_run(cfg, args.task)
+    else:
+        main(cfg, args.task)
