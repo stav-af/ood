@@ -9,17 +9,18 @@ from tqdm import tqdm
 from src.data import get_base, get_mixed_dataset
 from src.utils.naming import model_location, pretrained_model_location
 from src.utils.load import load_model
+from src.utils.precision import autocast, resolve_precision
 
 from src.config import Config
 
 
-def evaluate(cfg: Config, model, test_loader, criterion=None, device='cuda'):
+def evaluate(cfg: Config, model, test_loader, *, device, precision, criterion=None):
     if criterion is None:
         criterion = nn.CrossEntropyLoss(label_smoothing=cfg.val_label_smoothing)
 
     model.eval()
     correct, total, loss_sum = 0, 0, 0.0
-    with torch.no_grad(), torch.cuda.amp.autocast(enabled=(device == "cuda")):
+    with torch.no_grad(), autocast(device, precision):
         for x, y in test_loader:
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             logits = model(x)
@@ -32,7 +33,7 @@ def evaluate(cfg: Config, model, test_loader, criterion=None, device='cuda'):
 
 
 
-def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, epochs=None, save_every=1):
+def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, epochs=None, save_every=1, *, phase):
     if epochs is None:
         epochs = cfg.epochs
 
@@ -46,7 +47,9 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
     optimizer = optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.wd)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
 
-    scaler = torch.cuda.amp.GradScaler(enabled=(device == "cuda"))
+    precision, scaling = resolve_precision(cfg, phase, device)
+    print(f"{phase} precision: {precision}, gradient scaling: {'on' if scaling else 'off'}")
+    scaler = torch.amp.GradScaler(device, enabled=scaling)
 
 
     for epoch in range(1, epochs + 1):
@@ -60,7 +63,7 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
 
             optimizer.zero_grad(set_to_none=True)
 
-            with torch.cuda.amp.autocast(enabled=(device == "cuda")):
+            with autocast(device, precision):
                 logits = model(x)
                 loss = criterion(logits, y)
 
@@ -76,14 +79,14 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
             # break
 
         scheduler.step()
-        val_loss, val_acc = evaluate(cfg, model, test_loader)
+        val_loss, val_acc = evaluate(cfg, model, test_loader, device=device, precision=precision)
         print(f"  val_loss={val_loss:.4f}  val_acc={val_acc*100:.2f}%")
 
         if save_every is not None and epoch % save_every == 0:
             torch.save(model.state_dict(), model_location(cfg, epoch))
 
 
-def _launch_train(cfg: Config, train, test, *, save_every, model=None, epochs=None):
+def _launch_train(cfg: Config, train, test, *, phase, save_every, model=None, epochs=None):
     print("Begin training task")
     device = "cuda" if torch.cuda.is_available() else 'cpu'
 
@@ -94,14 +97,14 @@ def _launch_train(cfg: Config, train, test, *, save_every, model=None, epochs=No
         print(f"Sending model to {device}")
         model.to(device)
     
-    _train(cfg, model, train, test, epochs, save_every=save_every)
+    _train(cfg, model, train, test, epochs, save_every=save_every, phase=phase)
     return model
 
 
 def pretrain(cfg: Config):
     base_train, base_test = get_base(cfg)
     
-    model = _launch_train(cfg, base_train, base_test, epochs=cfg.pretrain_epochs, save_every=None)
+    model = _launch_train(cfg, base_train, base_test, epochs=cfg.pretrain_epochs, phase="pretrain", save_every=None)
     torch.save(model.state_dict(), pretrained_model_location(cfg))
 
     return model
@@ -110,6 +113,6 @@ def pretrain(cfg: Config):
 def train(cfg: Config):
     mix_train, mix_test = get_mixed_dataset(cfg)
 
-    model = _launch_train(cfg, mix_train, mix_test, model=load_model(cfg), save_every=cfg.save_every)
+    model = _launch_train(cfg, mix_train, mix_test, model=load_model(cfg), phase="train", save_every=cfg.save_every)
     return model
 

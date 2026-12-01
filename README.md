@@ -64,6 +64,23 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | `--train-label-smoothing` | `0.1` | Label smoothing for the training loss |
 | `--val-label-smoothing` | `0.01` | Label smoothing for the validation loss |
 
+### Precision
+
+These set the number format for training and validation. They don't affect `measure`.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--precision` | `auto` | `auto`, `fp32`, `bf16` or `fp16`, for both `pretrain` and `train` |
+| `--precision.pretrain` | same as `--precision` | Overrides `--precision` for pretraining |
+| `--precision.train` | same as `--precision` | Overrides `--precision` for fine-tuning |
+| `--gradient-scaling` / `--no-gradient-scaling` | on only for `fp16` | Forces gradient scaling on or off in both phases |
+
+`auto` means `fp16` on a CUDA GPU and `fp32` otherwise. Turning scaling off with `fp16` risks small gradients becoming zero.
+
+`--dry-run` shows what each phase will use on the current machine.
+
+`python3 main.py all --precision.pretrain fp32 --precision.train bf16`
+
 ### Seeds
 
 | Flag | Default | Meaning |

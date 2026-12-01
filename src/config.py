@@ -24,6 +24,12 @@ class Config:
     train_label_smoothing: float = 0.1
     val_label_smoothing: float = 0.01
 
+    # precision (training and validation, not measure)
+    precision: str = "auto"
+    precision_pretrain: str | None = None  # None: use precision
+    precision_train: str | None = None  # None: use precision
+    gradient_scaling: bool | None = None  # None: on only for fp16
+
     # model
     model: str = "vit_base_patch16_224"
     num_classes: int = 101

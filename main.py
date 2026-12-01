@@ -11,6 +11,7 @@ from src.analysis.evaluate import measure
 from src.config import Config
 from src.data import get_mixed_dataset
 from src.utils.naming import pretrained_model_location, results_location
+from src.utils.precision import PRECISIONS, resolve_precision
 
 
 # avoid overloading filedescriptor count
@@ -65,6 +66,18 @@ def _config_flags():
     training.add_argument("--train-label-smoothing", type=fraction)
     training.add_argument("--val-label-smoothing", type=fraction)
 
+    precision = flags.add_argument_group(
+        "precision", "number format for training and validation (not measure)"
+    )
+    precision.add_argument("--precision", choices=PRECISIONS,
+                           help="for both pretrain and train")
+    precision.add_argument("--precision.pretrain", dest="precision_pretrain",
+                           choices=PRECISIONS, help="overrides --precision for pretrain")
+    precision.add_argument("--precision.train", dest="precision_train",
+                           choices=PRECISIONS, help="overrides --precision for train")
+    precision.add_argument("--gradient-scaling", action=argparse.BooleanOptionalAction,
+                           help="force scaling on or off (default: on only for fp16)")
+
     seeds = flags.add_argument_group("seeds")
     seeds.add_argument("--mix-seed", type=int, help="which images are mixed")
     seeds.add_argument("--subset-seed", type=int, help="which images are measured")
@@ -95,6 +108,11 @@ def print_dry_run(cfg: Config, task):
     print(f"task: {task}")
     for name, value in asdict(cfg).items():
         print(f"{name} = {value!r}")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    for phase in ("pretrain", "train"):
+        name, scaling = resolve_precision(cfg, phase, device)
+        print(f"{phase} on {device}: precision {name}, "
+              f"gradient scaling {'on' if scaling else 'off'}")
     print(f"pretrained checkpoint: {pretrained_model_location(cfg)}")
     print(f"results folder: {results_location(cfg)}")
 
