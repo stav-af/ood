@@ -10,6 +10,7 @@ from src.train import pretrain, train
 from src.analysis.evaluate import measure
 from src.config import Config
 from src.data import get_mixed_dataset
+from src.utils.device import DEVICES, get_device
 from src.utils.naming import pretrained_model_location, results_location
 from src.utils.precision import PRECISIONS, resolve_precision
 
@@ -89,6 +90,9 @@ def _config_flags():
     measuring.add_argument("--rex-threshold", type=fraction)
     measuring.add_argument("--rex-batch-size", type=positive_int)
 
+    system = flags.add_argument_group("system")
+    system.add_argument("--device", choices=DEVICES, help="default: auto")
+
     flags.add_argument("--dry-run", action="store_true",
                        help="print the resolved config and paths, then exit")
 
@@ -108,7 +112,7 @@ def print_dry_run(cfg: Config, task):
     print(f"task: {task}")
     for name, value in asdict(cfg).items():
         print(f"{name} = {value!r}")
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = get_device(cfg)
     for phase in ("pretrain", "train"):
         name, scaling = resolve_precision(cfg, phase, device)
         print(f"{phase} on {device}: precision {name}, "
@@ -135,6 +139,8 @@ def main(cfg: Config, task):
     job_id = os.environ.get("JOB_ID", "local")
     assert job_id, "No job ID"
 
+    device = get_device(cfg)  # fail now, before any data is loaded
+
     os.makedirs(f"models/{cfg.model}", exist_ok=True)
 
     match task:
@@ -148,7 +154,7 @@ def main(cfg: Config, task):
                 measure(cfg, model, mix_test, idx=str(i))
 
                 del model
-                if torch.cuda.is_available():
+                if device == "cuda":
                     torch.cuda.empty_cache()
         case "all":
             for t in [

@@ -10,6 +10,7 @@ from rex_xai.input.input_data import Data
 from src.data import stratified_subset
 from src.utils.naming import results_location
 from src.config import Config
+from src.utils.device import get_device
 
 from PIL import Image
 
@@ -52,7 +53,7 @@ def measure(cfg: Config, model, data, n_samples=None, idx=""):
     if len(data) == 0:
         raise ValueError("Dataset is empty")
 
-    device = "cuda" if torch.cuda.is_available() else 'cpu'
+    device = get_device(cfg)
     model.eval().to(device)
 
     loader = stratified_subset(data, n_samples, seed=cfg.subset_seed)

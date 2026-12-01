@@ -4,13 +4,14 @@ import torch
 
 from src.utils.naming import pretrained_model_location, model_location
 from src.config import Config
+from src.utils.device import get_device
 
 
 def load_model(cfg: Config, model=None, epoch=0):
     if model is None:
         model = cfg.model
 
-    device = 'cuda' if torch.cuda.is_available() else "cpu"
+    device = get_device(cfg)
     
     print(f"Loading {model} at checkpoint {epoch}")
     location = pretrained_model_location(cfg) if epoch == 0 else model_location(cfg, epoch)

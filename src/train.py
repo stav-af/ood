@@ -9,6 +9,7 @@ from tqdm import tqdm
 from src.data import get_base, get_mixed_dataset
 from src.utils.naming import model_location, pretrained_model_location
 from src.utils.load import load_model
+from src.utils.device import get_device
 from src.utils.precision import autocast, resolve_precision
 
 from src.config import Config
@@ -39,7 +40,7 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
 
     print("Launching training")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = get_device(cfg)
     torch.backends.cudnn.benchmark = True
 
     criterion = nn.CrossEntropyLoss(label_smoothing=cfg.train_label_smoothing)
@@ -88,7 +89,7 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
 
 def _launch_train(cfg: Config, train, test, *, phase, save_every, model=None, epochs=None):
     print("Begin training task")
-    device = "cuda" if torch.cuda.is_available() else 'cpu'
+    device = get_device(cfg)
 
     if model is None:
         print(f"Loading {cfg.model} architecture")

@@ -81,6 +81,14 @@ These set the number format for training and validation. They don't affect `meas
 
 `python3 main.py all --precision.pretrain fp32 --precision.train bf16`
 
+### System
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--device` | `auto` | `auto`, `cuda`, `mps` (Apple) or `cpu`. `auto` picks the first available of `cuda`, `mps`, `cpu` |
+
+Asking for a device that isn't available stops with an error.
+
 ### Seeds
 
 | Flag | Default | Meaning |

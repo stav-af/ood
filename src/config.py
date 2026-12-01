@@ -35,6 +35,9 @@ class Config:
     num_classes: int = 101
     ood_label: int = 100
 
+    # system
+    device: str = "auto"
+
     # misc
     seed: int = 42
     mix_seed: int = 0

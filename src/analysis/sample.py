@@ -11,6 +11,7 @@ from rex_xai.input.input_data import Data
 from src.analysis.evaluate import tensor_to_pil
 from src.data import get_base, get_ood
 from src.config import Config
+from src.utils.device import get_device
 
 
 CIFAR100_LABELS = {
@@ -140,8 +141,8 @@ def save_rex_example(model, x, y, idx, out_dir, device):
 
     print("saved", fname)
 
-def sample_rex_examples(model, dataset, out_dir="visualizations/examples", per_class=100, seed=0):
-    device = "cuda"
+def sample_rex_examples(cfg: Config, model, dataset, out_dir="visualizations/examples", per_class=100, seed=0):
+    device = get_device(cfg)
     model.eval().to(device)
 
     indices = stratified_indices(dataset, per_class=per_class, seed=seed)
@@ -163,10 +164,10 @@ if __name__ == "__main__":
     model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
     state = torch.load(f"models/ood_59.pth", map_location = "cpu", weights_only=False)
     
-    print("sending model to gpu")
+    print("sending model to device")
     model.load_state_dict(state)
 
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    device = get_device(cfg)
     model.to(device)
 
     print("getting data")
@@ -178,6 +179,7 @@ if __name__ == "__main__":
 
     print("getting examples")
     sample_rex_examples(
+        cfg,
         model,
         test,
         out_dir=args.out_dir,
