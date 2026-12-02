@@ -59,6 +59,9 @@ def run_settings(cfg: Config, kind):
     else:
         settings["data_seed"] = get_seed(cfg, "data")
         settings["train_seed"] = get_seed(cfg, "train")
+        if cfg.junk == "none":
+            # the control arm uses no junk fraction; measure's fraction is its own
+            settings["ood_mix"] = None
 
     # through JSON and back, so tuples become lists as they are in config.json
     return json.loads(json.dumps(settings))
@@ -109,12 +112,18 @@ def _git(*args):
 
 def measure_settings(cfg: Config):
     """The settings that decide measure's results. The guard compares these."""
-    return {
+    settings = {
         "n_samples": cfg.test_size,
         "rex_threshold": cfg.rex_threshold,
         "rex_seed": get_seed(cfg, "rex"),
         "rex_mask_value": cfg.rex_mask_value,
     }
+    # only when measured on another junk mix than the run's own (--junk-measure),
+    # so results measured on the run's own mix, older ones included, match
+    if cfg.measure_junk != cfg.junk:
+        settings["measure_junk"] = cfg.measure_junk
+        settings["measure_fraction"] = None if cfg.measure_junk == "none" else cfg.ood_mix
+    return settings
 
 
 def _prepare_results(results, cfg: Config):

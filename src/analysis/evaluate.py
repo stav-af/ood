@@ -253,11 +253,11 @@ _WORKER = {}
 
 def _worker_init(cfg: Config, n_samples):
     import os
-    from src.data import get_mixed_dataset
+    from src.data import get_measure_mix
 
     # split the CPU's threads between workers instead of each taking them all
     torch.set_num_threads(max(1, (os.cpu_count() or 1) // max(1, cfg.rex_workers)))
-    _, mix_test = get_mixed_dataset(cfg)
+    mix_test = get_measure_mix(cfg)
     _WORKER["cfg"] = cfg
     # the same images, in the same order, as measure's stratified loader
     _WORKER["images"] = stratified_subset(mix_test, n_samples, seed=get_seed(cfg, "data")).dataset

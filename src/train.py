@@ -8,7 +8,7 @@ from torch.utils.data import DataLoader
 from src.models import build_model
 from tqdm import tqdm
 
-from src.data import get_base, get_mixed_dataset
+from src.data import get_base, get_train_mix
 from src.utils.naming import checkpoint_path, latest_checkpoint, pretrain_run_dir, run_dir
 from src.utils.runs import copy_checkpoint, save_checkpoint
 from src.utils.phase import for_phase
@@ -138,7 +138,7 @@ def train(cfg: Config):
     # fail before loading any data if there is no pretrained model
     start = latest_checkpoint(pretrain_run_dir(cfg))
 
-    mix_train, mix_test = get_mixed_dataset(cfg)
+    mix_train, mix_test = get_train_mix(cfg)
 
     run = run_dir(cfg)
     copy_checkpoint(start, checkpoint_path(run, 0))  # checkpoint 0: the starting weights

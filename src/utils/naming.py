@@ -15,6 +15,8 @@ runs/<dataset>/<model>/
         per_class_epoch_000.csv ...  one per measured checkpoint
         per_image_epoch_000.csv ...  one row per measured image
     imagenet0.5-d0-t42/          another fine-tune of the same pretrain
+    none-d0-t42/                 the control arm (--junk none): no junk
+      results/n100-t0.5-r0-imagenet0.2/  measured on another junk mix (--junk-measure)
 """
 import re
 from pathlib import Path
@@ -40,9 +42,15 @@ def default_pretrain_name(cfg: Config):
 
 
 def default_run_name(cfg: Config):
+    return f"{_mix_name(cfg.junk, cfg)}-{_seed_part(cfg, ['data', 'train'])}"
+
+
+def _mix_name(junk, cfg: Config):
+    """The junk source and fraction, e.g. imagenet0.2; "none" has no fraction."""
+    if junk == "none":
+        return "none"
     # :g prints 0.2 as "0.2" and 0.25 as "0.25", not "0.200000"
-    # the junk source and fraction, e.g. imagenet0.2
-    return f"{cfg.junk}{cfg.ood_mix:g}-{_seed_part(cfg, ['data', 'train'])}"
+    return f"{junk}{cfg.ood_mix:g}"
 
 
 def pretrain_run_dir(cfg: Config):
@@ -86,7 +94,11 @@ def latest_checkpoint(run):
 
 
 def default_results_name(cfg: Config):
-    return f"n{cfg.test_size}-t{cfg.rex_threshold:g}-r{get_seed(cfg, 'rex')}"
+    name = f"n{cfg.test_size}-t{cfg.rex_threshold:g}-r{get_seed(cfg, 'rex')}"
+    # measured on another junk mix than the run trained on (--junk-measure)
+    if cfg.measure_junk != cfg.junk:
+        name += f"-{_mix_name(cfg.measure_junk, cfg)}"
+    return name
 
 
 def results_dir(cfg: Config, run):

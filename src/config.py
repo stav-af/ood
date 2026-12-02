@@ -4,7 +4,8 @@ from dataclasses import dataclass
 class Config:
     # data: names from the registries in src/data.py
     dataset: str = "cifar100"
-    junk: str = "imagenet"
+    junk: str = "imagenet"  # "none": the control arm, fine-tuned on the base dataset only
+    junk_measure: str | None = None  # junk mixed into measure's images; None: the run's own junk
     data_root: str = "./data"
     imagenet_root: str = "./data/imagenet"
     num_workers: int = 8
@@ -77,3 +78,8 @@ class Config:
     # value hidden pixels are set to, on the normalised tensor (0 = the mean colour)
     rex_mask_value: float = 0
     results_name: str | None = None  # None: built from the measure settings, e.g. n100-t0.5-r0
+
+    @property
+    def measure_junk(self):
+        """The junk mixed into measure's images: --junk-measure, or the run's own junk."""
+        return self.junk_measure or self.junk

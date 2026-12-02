@@ -138,7 +138,7 @@ def _get_mean_std(cfg: Config, ds):
 #   config can be resolved without touching the disk.
 # JUNK: name -> JunkEntry(build, datasets). build(cfg, base_train, base_test)
 #   returns (base_train, base_test, junk_train, junk_test), with every junk
-#   image labelled cfg.ood_label. Taking the base sets lets junk be either a
+#   image labelled cfg.ood_label ("none": junk_train and junk_test are None). Taking the base sets lets junk be either a
 #   second dataset (imagenet: base returned unchanged) or a rule that moves
 #   some base images into junk (Stav's marine branch).
 #
@@ -283,6 +283,11 @@ def fashion_junk(cfg: Config, base_train, base_test):
     return base_train, base_test, Relabel(junk_train, cfg.ood_label), Relabel(junk_test, cfg.ood_label)
 
 
+def no_junk(cfg: Config, base_train, base_test):
+    """No junk: the control arm. The base sets are unchanged and there are no junk sets."""
+    return base_train, base_test, None, None
+
+
 DATASETS = {
     "cifar100": DatasetEntry(
         # normalised with ImageNet stats, as before (see _get_mean_std)
@@ -301,6 +306,8 @@ DATASETS = {
 }
 
 JUNK = {
+    # the control arm: the model keeps its junk output, but no image is labelled junk
+    "none": JunkEntry(build=no_junk),
     # excluded classes are CIFAR-like ImageNet classes, so only for CIFAR-100
     "imagenet": JunkEntry(build=imagenet_junk, datasets=("cifar100",)),
     "fashion": JunkEntry(build=fashion_junk, datasets=("mnist",)),
@@ -316,12 +323,15 @@ def resolve_config(cfg: Config):
     """
     if cfg.dataset not in DATASETS:
         raise ValueError(f"unknown dataset {cfg.dataset!r}; choose from {', '.join(DATASETS)}")
-    if cfg.junk not in JUNK:
-        raise ValueError(f"unknown junk {cfg.junk!r}; choose from {', '.join(JUNK)}")
-    allowed = JUNK[cfg.junk].datasets
-    if allowed is not None and cfg.dataset not in allowed:
-        raise ValueError(f"junk {cfg.junk!r} only works with dataset {', '.join(allowed)}, "
-                         f"not {cfg.dataset!r}")
+    for flag, junk in (("--junk", cfg.junk), ("--junk-measure", cfg.junk_measure)):
+        if junk is None:
+            continue
+        if junk not in JUNK:
+            raise ValueError(f"unknown {flag} {junk!r}; choose from {', '.join(JUNK)}")
+        allowed = JUNK[junk].datasets
+        if allowed is not None and cfg.dataset not in allowed:
+            raise ValueError(f"{flag} {junk!r} only works with dataset {', '.join(allowed)}, "
+                             f"not {cfg.dataset!r}")
 
     spec = DATASETS[cfg.dataset].spec
     for name in ("norm_mean", "norm_std"):
@@ -350,9 +360,9 @@ def _base_sets(cfg: Config):
     return DATASETS[cfg.dataset].build(cfg)
 
 
-def _junk_sets(cfg: Config):
+def _junk_sets(cfg: Config, junk):
     base_train, base_test = _base_sets(cfg)
-    return JUNK[cfg.junk].build(cfg, base_train, base_test)
+    return JUNK[junk].build(cfg, base_train, base_test)
 
 
 def get_base(cfg: Config):
@@ -363,7 +373,9 @@ def get_base(cfg: Config):
 
 def get_junk(cfg: Config):
     """The junk (train, test) datasets on their own, e.g. for sample.py."""
-    _, _, junk_train, junk_test = _junk_sets(cfg)
+    _, _, junk_train, junk_test = _junk_sets(cfg, cfg.junk)
+    if junk_train is None:
+        raise ValueError(f"--junk {cfg.junk} has no junk images; pass a junk source")
     return junk_train, junk_test
 
 
@@ -399,14 +411,28 @@ def mix_datasets(cfg: Config, a, b, p=0.2, total_size=None, seed=0):
     return make_loader(cfg, mixed)
 
 
-def get_mixed_dataset(cfg: Config):
-    """Loaders for the base dataset with junk mixed in: what fine-tuning and measure see."""
-    base_train, base_test, junk_train, junk_test = _junk_sets(cfg)
+def _mix(cfg: Config, base, junk):
+    if junk is None:  # --junk none: the base images alone
+        return make_loader(cfg, base)
+    return mix_datasets(cfg, base, junk, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
 
-    mix_train = mix_datasets(cfg, base_train, junk_train, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
-    mix_test = mix_datasets(cfg, base_test, junk_test, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
 
-    return mix_train, mix_test
+def get_train_mix(cfg: Config):
+    """(train, validation) loaders for fine-tuning: the base dataset with --junk mixed in."""
+    base_train, base_test, junk_train, junk_test = _junk_sets(cfg, cfg.junk)
+    return _mix(cfg, base_train, junk_train), _mix(cfg, base_test, junk_test)
+
+
+def get_measure_mix(cfg: Config):
+    """The test loader measure picks its images from: the base test set with
+    cfg.measure_junk mixed in (--junk-measure, or the run's own junk).
+
+    The images depend only on the dataset, measure junk, --junk-fraction and
+    data seed, so a control run measured with --junk-measure fashion gets the
+    same images, in the same order, as the fashion run.
+    """
+    _, base_test, _, junk_test = _junk_sets(cfg, cfg.measure_junk)
+    return _mix(cfg, base_test, junk_test)
 
 
 def stratified_subset(loader: DataLoader, n=100, seed=0):
