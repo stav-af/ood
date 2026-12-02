@@ -94,6 +94,15 @@ These set the number format for training and validation. They don't affect `meas
 
 Asking for a device that isn't available stops with an error.
 
+### Profiling
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--profile` | `none` | `timers`: per-epoch and per-checkpoint timings. `torch`: `torch.profiler` over a few steps |
+| `--profile-steps` | `20` | `torch`: training steps to record (measure records at most 3 images) |
+
+Profiling doesn't change results. See [Profiling](#profiling-1) below.
+
 ### Seeds
 
 | Flag | Default | Controls |
@@ -337,6 +346,20 @@ If a flag is missing or different, it stops and lists the difference instead of 
 
 - `--overwrite` replaces a fine-tune run, or a pretrain run with no fine-tunes inside it.
 - To redo a pretrain that has fine-tunes, delete its folder (`rm -r runs/<dataset>/<model>/pretrain-e12-s42`). This deletes its fine-tunes too.
+
+## Profiling
+
+Training is tensor work on the GPU; `measure` is mostly ReX's search loop, which is plain Python. They need different tools:
+
+| Tool | Answers | How |
+| --- | --- | --- |
+| Timers | Per epoch: seconds waiting for data, in training steps and in evaluation, and images per second. Per checkpoint in `measure`: seconds in ReX's search and in the model's confidence pass | `--profile timers`. Near-zero cost. Appended to `<run>/logs/timings.jsonl` and printed |
+| `torch.profiler` | Which PyTorch operations and GPU kernels cost the most | `--profile torch`. Training: 1 skipped, 2 warm-up and `--profile-steps` recorded steps, written to `<run>/profile/<phase>_ops.txt` (a table) and `<phase>_trace.json` (open at [ui.perfetto.dev](https://ui.perfetto.dev)). `measure`: its first checkpoint's first 3 images, table only (`measure_epoch_NNN_ops.txt`), since ReX's trace is ~40 MB per MNIST image |
+| py-spy | Where wall time goes in Python, including inside ReX, which `torch.profiler` can't see | No code change: `pip install py-spy`, then `py-spy record -o measure.svg -- python3 main.py measure ...` for a flame graph, or `py-spy top --pid <pid>` on a running job. It may need `sudo` on Linux |
+
+Training steps are labelled `forward`, `backward` and `optimizer`, and measure's work `rex_search` and `confidence`, so they show by name in the tables and trace.
+
+If data wait is a large share of training time, the GPU is waiting for data: more `--num-workers` helps, model-side tuning doesn't. GPU work is asynchronous, but `loss.item()` in every training step waits for it, so step times include the GPU's work. For the same reason, in a py-spy flame graph GPU time shows up under `.item()`.
 
 ## Things to watch for
 

@@ -14,6 +14,7 @@ from src.utils.naming import (latest_checkpoint, list_checkpoints, pretrain_run_
                               per_image_path, results_dir, results_path, run_dir)
 from src.utils.phase import PHASES, for_phase
 from src.utils.precision import PRECISIONS, resolve_precision
+from src.utils.profiling import PROFILE_MODES
 from src.utils.runs import RunMismatch, start_run
 from src.utils.seed import DEFAULT_SEEDS, get_seed
 
@@ -129,6 +130,15 @@ def _config_flags():
     system = flags.add_argument_group("system")
     system.add_argument("--device", choices=DEVICES, help="default: auto")
 
+    profiling = flags.add_argument_group(
+        "profiling", "doesn't change results; files go to <run>/logs and <run>/profile"
+    )
+    profiling.add_argument("--profile", choices=PROFILE_MODES,
+                           help="timers: per-epoch and per-checkpoint timings; torch: "
+                                "torch.profiler over a few steps (default: none)")
+    profiling.add_argument("--profile-steps", type=positive_int,
+                           help="torch: training steps to record (default: 20); measure records at most 3 images")
+
     runs = flags.add_argument_group(
         "runs", "where outputs go: <runs-dir>/<dataset>/<model>/<pretrain run>/<fine-tune run>/"
     )
@@ -239,9 +249,10 @@ def main(cfg: Config, task):
             # checkpoint is measured on the same images
             _, mix_test = get_mixed_dataset(cfg)
 
-            for epoch, checkpoint in todo:
+            for i, (epoch, checkpoint) in enumerate(todo):
                 model = load_model(cfg, checkpoint)
-                measure(cfg, model, mix_test, results, epoch)
+                # --profile torch records only the first checkpoint measured
+                measure(cfg, model, mix_test, results, epoch, torch_profile=(i == 0))
 
                 del model
                 if device == "cuda":

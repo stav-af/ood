@@ -1,3 +1,5 @@
+import time
+
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -10,6 +12,7 @@ from src.data import get_base, get_mixed_dataset
 from src.utils.naming import checkpoint_path, latest_checkpoint, pretrain_run_dir, run_dir
 from src.utils.runs import copy_checkpoint, save_checkpoint
 from src.utils.phase import for_phase
+from src.utils.profiling import EpochTimer, maybe_torch_profiler
 from src.utils.load import load_model
 from src.utils.device import get_device
 from src.utils.precision import autocast, resolve_precision
@@ -55,41 +58,51 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
     print(f"{phase} precision: {precision}, gradient scaling: {'on' if scaling else 'off'}")
     scaler = torch.amp.GradScaler(device, enabled=scaling)
 
+    # --profile: timers per epoch, or torch.profiler over a few steps (see profiling.py)
+    timer = EpochTimer(cfg, run, phase)
+    with maybe_torch_profiler(cfg, device, run, phase) as profiler:
+        for epoch in range(1, epochs + 1):
+            model.train()
+            pbar = tqdm(train_loader, desc=f"epoch {epoch}/{epochs}", dynamic_ncols=True)
+            running_loss = 0.0
+            n = 0
+            timer.start_epoch()
 
-    for epoch in range(1, epochs + 1):
-        model.train()
-        pbar = tqdm(train_loader, desc=f"epoch {epoch}/{epochs}", dynamic_ncols=True)
-        running_loss = 0.0
-        n = 0
+            for x, y in pbar:
+                timer.batch_ready()
+                x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
 
-        for x, y in pbar:
-            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+                optimizer.zero_grad(set_to_none=True)
 
-            optimizer.zero_grad(set_to_none=True)
+                with profiler.region("forward"), autocast(device, precision):
+                    logits = model(x)
+                    loss = criterion(logits, y)
 
-            with autocast(device, precision):
-                logits = model(x)
-                loss = criterion(logits, y)
+                with profiler.region("backward"):
+                    scaler.scale(loss).backward()
+                with profiler.region("optimizer"):
+                    scaler.step(optimizer)
+                    scaler.update()
 
-            scaler.scale(loss).backward()
-            scaler.step(optimizer)
-            scaler.update()
+                running_loss += loss.item() * y.size(0)
+                n += y.size(0)
+                pbar.set_postfix(loss=running_loss / n, lr=optimizer.param_groups[0]["lr"])
+                timer.step_done(y.size(0))
+                profiler.step()
 
-            running_loss += loss.item() * y.size(0)
-            n += y.size(0)
-            pbar.set_postfix(loss=running_loss / n, lr=optimizer.param_groups[0]["lr"])
+                # skip for tests
+                # break
 
-            # skip for tests
-            # break
+            scheduler.step()
+            eval_start = time.perf_counter()
+            val_loss, val_acc = evaluate(cfg, model, test_loader, device=device, precision=precision)
+            print(f"  val_loss={val_loss:.4f}  val_acc={val_acc*100:.2f}%")
+            timer.end_epoch(epoch, time.perf_counter() - eval_start)
 
-        scheduler.step()
-        val_loss, val_acc = evaluate(cfg, model, test_loader, device=device, precision=precision)
-        print(f"  val_loss={val_loss:.4f}  val_acc={val_acc*100:.2f}%")
-
-        # the last epoch is always saved; save_every=None saves only the last
-        last = epoch == epochs
-        if run is not None and (last or (save_every is not None and epoch % save_every == 0)):
-            save_checkpoint(model, checkpoint_path(run, epoch))
+            # the last epoch is always saved; save_every=None saves only the last
+            last = epoch == epochs
+            if run is not None and (last or (save_every is not None and epoch % save_every == 0)):
+                save_checkpoint(model, checkpoint_path(run, epoch))
 
 
 def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, model=None, epochs=None):

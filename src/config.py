@@ -50,6 +50,10 @@ class Config:
     # system
     device: str = "auto"
 
+    # profiling (see src/utils/profiling.py); doesn't change results
+    profile: str = "none"  # none, timers or torch
+    profile_steps: int = 20  # torch: training steps, or measure images, to record
+
     # runs (folder layout: see src/utils/naming.py)
     runs_dir: str = "runs"
     run_name: str | None = None  # fine-tune run, inside the pretrain run; None: built from junk source, fraction and seeds
