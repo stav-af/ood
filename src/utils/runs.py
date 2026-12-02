@@ -20,11 +20,11 @@ from src.utils.seed import get_seed
 
 
 # Settings that change what training produces. The guard compares these.
-_SHARED = ("model", "num_classes", "image_size", "norm_mean", "norm_std",
+_SHARED = ("dataset", "model", "num_classes", "image_size", "norm_mean", "norm_std",
            "batch_size", "lr", "wd", "train_label_smoothing")
 COMPARED = {
     "pretrain": _SHARED + ("pretrain_epochs",),
-    "fine-tune": _SHARED + ("ood_label", "ood_mix", "epochs"),
+    "fine-tune": _SHARED + ("junk", "ood_label", "ood_mix", "epochs"),
 }
 
 # Recorded in config.json but not compared: they say where or how fast,

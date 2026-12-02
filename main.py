@@ -8,7 +8,7 @@ from src.utils.load import load_model
 from src.train import pretrain, train
 from src.analysis.evaluate import measure
 from src.config import Config
-from src.data import get_mixed_dataset
+from src.data import DATASETS, JUNK, get_mixed_dataset, resolve_config
 from src.utils.device import DEVICES, get_device
 from src.utils.naming import (latest_checkpoint, list_checkpoints, pretrain_run_dir,
                               per_image_path, results_dir, results_path, run_dir)
@@ -58,6 +58,9 @@ def _config_flags():
     flags = argparse.ArgumentParser(add_help=False)
 
     data = flags.add_argument_group("data")
+    data.add_argument("--dataset", choices=list(DATASETS), help="base dataset (default: cifar100)")
+    data.add_argument("--junk", choices=list(JUNK),
+                      help="where the junk images come from (default: imagenet)")
     data.add_argument("--data-root", help="folder holding the cifar subfolder")
     data.add_argument("--imagenet-root", help="ImageNet folder")
     data.add_argument("--num-workers", type=int, help="DataLoader worker processes")
@@ -120,15 +123,15 @@ def _config_flags():
     system.add_argument("--device", choices=DEVICES, help="default: auto")
 
     runs = flags.add_argument_group(
-        "runs", "where outputs go: <runs-dir>/<model>/<pretrain run>/<fine-tune run>/"
+        "runs", "where outputs go: <runs-dir>/<dataset>/<model>/<pretrain run>/<fine-tune run>/"
     )
     runs.add_argument("--runs-dir", help="root folder for runs (default: runs)")
     runs.add_argument("--init-from",
                       help="pretrain run folder that pretrain writes and train starts from "
-                           "(default: <runs-dir>/<model>/pretrain-e<pretrain epochs>-s<pretrain seed>)")
+                           "(default: <runs-dir>/<dataset>/<model>/pretrain-e<pretrain epochs>-s<pretrain seed>)")
     runs.add_argument("--run-name",
                       help="fine-tune run inside the pretrain run, written by train and read by "
-                           "measure (default: built from junk fraction and seeds, e.g. junk0.2-d0-t42)")
+                           "measure (default: built from the junk source, fraction and seeds, e.g. imagenet0.2-d0-t42)")
     runs.add_argument("--overwrite", action="store_true", default=None,
                       help="replace a run that has different settings, or rerun a finished one")
 
@@ -144,7 +147,9 @@ def build_config(args):
         for f in fields(Config)
         if getattr(args, f.name, None) is not None
     }
-    return replace(Config(), **overrides)
+    # fills the settings the dataset decides (classes, junk label, image size,
+    # normalisation) and rejects unknown or incompatible dataset/junk names
+    return resolve_config(replace(Config(), **overrides))
 
 
 def print_dry_run(cfg: Config, task):
@@ -238,7 +243,10 @@ def main(cfg: Config, task):
 
 if __name__ == "__main__":
     args = parse_args()
-    cfg = build_config(args)
+    try:
+        cfg = build_config(args)
+    except ValueError as error:  # e.g. junk that doesn't fit the dataset
+        raise SystemExit(f"error: {error}")
 
     if args.dry_run:
         print_dry_run(cfg, args.task)

@@ -8,6 +8,7 @@ import timm
 
 from pathlib import Path
 from src.config import Config
+from src.data import resolve_config
 
 CIFAR100_LABELS = {
     0: "apple", 1: "aquarium_fish", 2: "baby", 3: "bear", 4: "beaver",
@@ -50,14 +51,14 @@ def clean_frame(df):
 
 def add_class_labels(df):
     df = df.copy()
-    labels = {**CIFAR100_LABELS, Config().ood_label: "junk"}
+    labels = {**CIFAR100_LABELS, resolve_config(Config()).ood_label: "junk"}
     df["class_idx"] = pd.to_numeric(df["class"], errors="coerce").astype("Int64")
     df["class_label"] = df["class_idx"].map(labels).fillna(df["class"].astype(str))
     return df
 
 
 # the columns that say which results folder a row came from
-RESULTS_KEYS = ["model", "pretrain", "run", "results"]
+RESULTS_KEYS = ["dataset", "model", "pretrain", "run", "results"]
 
 
 def _read_results_files(results_dir, pattern):
@@ -66,7 +67,7 @@ def _read_results_files(results_dir, pattern):
     for csv_path in sorted(Path(results_dir).rglob(pattern)):
         df = pd.read_csv(csv_path)
 
-        # <runs-dir>/<model>/<pretrain run>/<run>/results/<results name>/<file>.csv
+        # <runs-dir>/<dataset>/<model>/<pretrain run>/<run>/results/<results name>/<file>.csv
         results = csv_path.parent
         run = results.parent.parent
         df["results"] = results.name
@@ -77,6 +78,7 @@ def _read_results_files(results_dir, pattern):
         df["run"] = run.name
         df["pretrain"] = run.parent.name
         df["model"] = run.parent.parent.name
+        df["dataset"] = run.parent.parent.parent.name
 
         frames.append(df)
 
@@ -322,7 +324,7 @@ AXIS_COLOR = "#c2c2c2"
 
 def junk_vs_real_by_epoch(per_image):
     """Per checkpoint, for junk and for real images: explanation size and p_junk."""
-    ood_label = Config().ood_label
+    ood_label = resolve_config(Config()).ood_label
     df = per_image.assign(pred_junk=per_image["pred_class"] == ood_label)
     return (
         df.groupby(["idx", "is_junk"], as_index=False)
@@ -497,7 +499,7 @@ if __name__ == "__main__":
     parser.add_argument("--results-dir", default="runs")
     parser.add_argument("--out-dir", default="visualizations")
     args = parser.parse_args()
-    cfg = Config()
+    cfg = resolve_config(Config())
 
     # UNUSED: builds the model and never uses it (only slows startup)
     model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)

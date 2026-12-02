@@ -2,15 +2,17 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Config:
-    # data
+    # data: names from the registries in src/data.py
+    dataset: str = "cifar100"
+    junk: str = "imagenet"
     data_root: str = "./data"
     imagenet_root: str = "./data/imagenet"
     num_workers: int = 8
     batch_size: int = 64
-    image_size: int = 224
-    # used by the data transforms (ImageNet stats)
-    norm_mean: tuple[float, ...] = (0.485, 0.456, 0.406)
-    norm_std: tuple[float, ...] = (0.229, 0.224, 0.225)
+    # None: filled from the dataset by resolve_config in src/data.py
+    image_size: int | None = None
+    norm_mean: tuple[float, ...] | None = None  # normalisation the data is loaded with
+    norm_std: tuple[float, ...] | None = None
 
     #pretraining
     pretrain_epochs: int = 12
@@ -41,15 +43,16 @@ class Config:
 
     # model
     model: str = "vit_base_patch16_224"
-    num_classes: int = 101
-    ood_label: int = 100
+    # None: filled from the dataset (its classes + 1 junk class; junk is the last)
+    num_classes: int | None = None
+    ood_label: int | None = None
 
     # system
     device: str = "auto"
 
     # runs (folder layout: see src/utils/naming.py)
     runs_dir: str = "runs"
-    run_name: str | None = None  # fine-tune run, inside the pretrain run; None: built from junk fraction and seeds
+    run_name: str | None = None  # fine-tune run, inside the pretrain run; None: built from junk source, fraction and seeds
     init_from: str | None = None  # pretrain run folder; None: built from pretrain epochs and pretrain seed
     overwrite: bool = False  # replace a run that has different settings, or force a rerun
 

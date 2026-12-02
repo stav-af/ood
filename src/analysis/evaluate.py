@@ -6,7 +6,7 @@ import csv
 from rex_xai.lib import ReX
 from rex_xai.input.input_data import Data
 
-from src.data import stratified_subset
+from src.data import image_shape, stratified_subset
 from src.config import Config
 from src.utils.device import get_device
 from src.utils.naming import per_image_path, results_path
@@ -61,7 +61,9 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None):
 
     loader = stratified_subset(data, n_samples, seed=get_seed(cfg, "data"))
 
-    rex = ReX(model, ["N", 3, cfg.image_size, cfg.image_size], device, "RGB")
+    # the dataset's image shape, e.g. ["N", 3, 224, 224] for CIFAR-100
+    model_shape = ["N", *image_shape(cfg)]
+    rex = ReX(model, model_shape, device, "RGB")
     rex.args.minimum_confidence_threshold = cfg.rex_threshold
     rex.args.batch_size = cfg.rex_batch_size
     rex.args.mask_value = cfg.rex_mask_value  # set explicitly, so it's what measure.json records
@@ -92,7 +94,7 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None):
             d = Data(
                 # only used if ReX saves or draws the image; the explanation uses d.data
                 input=tensor_to_pil(x, mean=cfg.norm_mean, std=cfg.norm_std),
-                model_shape=["N", 3, cfg.image_size, cfg.image_size],
+                model_shape=model_shape,
                 device=device,
                 mode="RGB",
                 process=False,
