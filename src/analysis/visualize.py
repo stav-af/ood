@@ -50,19 +50,23 @@ def clean_frame(df):
 
 def add_class_labels(df):
     df = df.copy()
+    labels = {**CIFAR100_LABELS, Config().ood_label: "junk"}
     df["class_idx"] = pd.to_numeric(df["class"], errors="coerce").astype("Int64")
-    df["class_label"] = df["class_idx"].map(CIFAR100_LABELS).fillna(df["class"].astype(str))
+    df["class_label"] = df["class_idx"].map(labels).fillna(df["class"].astype(str))
     return df
 
 
+# the columns that say which results folder a row came from
+RESULTS_KEYS = ["model", "pretrain", "run", "results"]
 
-def collate_results(results_dir):
+
+def _read_results_files(results_dir, pattern):
     frames = []
 
-    for csv_path in Path(results_dir).rglob("per_class_epoch_*.csv"):
+    for csv_path in sorted(Path(results_dir).rglob(pattern)):
         df = pd.read_csv(csv_path)
 
-        # <runs-dir>/<model>/<pretrain run>/<run>/results/<results name>/per_class_epoch_NNN.csv
+        # <runs-dir>/<model>/<pretrain run>/<run>/results/<results name>/<file>.csv
         results = csv_path.parent
         run = results.parent.parent
         df["results"] = results.name
@@ -76,12 +80,32 @@ def collate_results(results_dir):
 
         frames.append(df)
 
-    if not frames:
-        raise RuntimeError(
-            f"No per_class_epoch_*.csv files found in {results_dir}"
-        )
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
-    return pd.concat(frames, ignore_index=True)
+
+def collate_results(results_dir):
+    """Every per-class and per-image results file under results_dir, as two tables."""
+    per_class = _read_results_files(results_dir, "per_class_epoch_*.csv")
+    per_image = _read_results_files(results_dir, "per_image_epoch_*.csv")
+
+    if per_class.empty:
+        raise RuntimeError(f"No per_class_epoch_*.csv files found in {results_dir}")
+
+    return per_class, per_image
+
+
+def overall_by_epoch(per_image):
+    """Mean and stdev of explanation size, and accuracy, over all images per checkpoint."""
+    return (
+        per_image.groupby("idx", as_index=False)
+        .agg(
+            mean=("size", "mean"),
+            stdev=("size", "std"),
+            accuracy=("correct", "mean"),
+            total=("size", "size"),
+        )
+        .sort_values("idx")
+    )
 
 
 def save_scatter_fit(df, x, y, out_path, title):
@@ -229,14 +253,17 @@ def save_per_class_bar_by_selected_idx(df, out_path, selected_idxs=None):
     df = df[df["class"].astype(str) != "overall"].copy()
     df["idx"] = pd.to_numeric(df["idx"], errors="coerce")
 
-    available_idxs = sorted(df["idx"].dropna().unique())
+    available_idxs = sorted(int(i) for i in df["idx"].dropna().unique())
 
     if not available_idxs:
         print(f"Skipping {out_path}: no idx values")
         return
 
     if selected_idxs is None:
-        selected_idxs = (1, int(max(available_idxs)))
+        # the first and last fine-tuned checkpoints (0 is the pretrained model)
+        fine_tuned = [i for i in available_idxs if i > 0] or available_idxs
+        selected_idxs = tuple(dict.fromkeys((fine_tuned[0], fine_tuned[-1])))
+    last_idx = available_idxs[-1]
 
     print("Available per-class idx:", available_idxs)
     print("Plotting per-class idx:", selected_idxs)
@@ -264,7 +291,7 @@ def save_per_class_bar_by_selected_idx(df, out_path, selected_idxs=None):
             continue
 
         grouped = grouped.sort_values("exp_mean", ascending=False)
-        bar_color = "green" if int(idx_value) == 59 else None
+        bar_color = "green" if int(idx_value) == last_idx else None  # the final checkpoint
 
         exp_ax.bar(grouped["class_label"], grouped["exp_mean"], color=bar_color)
         exp_ax.set_title(f"Explanation size per class — idx {idx_value}")
@@ -287,16 +314,39 @@ def save_per_class_bar_by_selected_idx(df, out_path, selected_idxs=None):
 def visualize(results_dir, out_dir):
     os.makedirs(out_dir, exist_ok=True)
 
-    overall, per_class = collate_results(results_dir)
+    per_class, per_image = collate_results(results_dir)
 
-    overall.to_csv(os.path.join(out_dir, "collated_overall.csv"), index=False)
+    # every row of every results folder, with the folder's keys and measure settings
     per_class.to_csv(os.path.join(out_dir, "collated_per_class.csv"), index=False)
+    per_image.to_csv(os.path.join(out_dir, "collated_per_image.csv"), index=False)
 
-    if "class" in overall.columns:
-        overall = overall[overall["class"].astype(str) == "overall"].copy()
+    # one set of plots per results folder: runs with different settings aren't pooled
+    for keys, class_rows in per_class.groupby(RESULTS_KEYS):
+        folder_out = os.path.join(out_dir, *keys)
+        os.makedirs(folder_out, exist_ok=True)
 
-    overall = overall.sort_values(["idx", "run", "source_file"])
+        image_rows = (
+            per_image[(per_image[RESULTS_KEYS] == pd.Series(keys, index=RESULTS_KEYS)).all(axis=1)]
+            if not per_image.empty else per_image
+        )
 
+        print(f"Plotting {'/'.join(keys)} -> {folder_out}")
+        visualize_results_folder(class_rows, image_rows, folder_out)
+
+
+def visualize_results_folder(per_class, per_image, out_dir):
+    if per_image.empty:
+        # results measured before per-image files existed
+        print("  no per_image files: skipping the overall-by-checkpoint plots")
+    else:
+        overall = overall_by_epoch(per_image)
+        overall.to_csv(os.path.join(out_dir, "overall_by_checkpoint.csv"), index=False)
+        _overall_plots(overall, out_dir)
+
+    _per_class_plots(per_class, out_dir)
+
+
+def _overall_plots(overall, out_dir):
     save_scatter_fit(
         overall,
         x="idx",
@@ -321,6 +371,8 @@ def visualize(results_dir, out_dir):
         title="Mean explanation size by idx",
     )
 
+
+def _per_class_plots(per_class, out_dir):
     save_per_class_bar(
         per_class,
         out_path=os.path.join(out_dir, "per_class_explanation_size.png"),
@@ -333,8 +385,8 @@ def visualize(results_dir, out_dir):
 
     save_per_class_bar_by_selected_idx(
         per_class,
-        out_path=os.path.join(out_dir, "per_class_explanation_size_idx1_last.png"),
-        selected_idxs=(1, int(pd.to_numeric(per_class["idx"], errors="coerce").max())),
+        # the first and last fine-tuned checkpoints
+        out_path=os.path.join(out_dir, "per_class_explanation_size_first_last.png"),
     )
 
 
@@ -345,6 +397,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     cfg = Config()
 
+    # UNUSED: builds the model and never uses it (only slows startup)
     model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
 
     visualize(args.results_dir, args.out_dir)

@@ -164,7 +164,9 @@ runs/<model>/
 - Each set of measure settings gets its own results folder, so one run can be measured several ways. `measure.json` holds `settings` (number of samples, ReX threshold, ReX seed, mask value), which are compared, and `recorded` (ReX batch size, ReX version, device), which aren't.
 - If the results folder exists with different `settings`, `measure` stops and lists them. Use `--results-name` for a new folder, or `--overwrite` to replace it.
 - Checkpoints that already have both results files are skipped, so running `measure` again continues where it stopped. If every checkpoint is done, no data is loaded. `--overwrite` deletes the results folder and measures every checkpoint again.
-- `src/analysis/visualize.py` looks for `per_class_epoch_*.csv` files under `runs/` (`--results-dir`), and adds the results folder and its `measure.json` settings as columns.
+- `python3 -m src.analysis.visualize` reads every results folder under `runs/` (`--results-dir`) and writes plots to `visualizations/` (`--out-dir`):
+  - `collated_per_class.csv` and `collated_per_image.csv`: every row from every results folder, with the model, pretrain, run and results folder names, plus its `measure.json` settings, as columns.
+  - `<model>/<pretrain>/<run>/<results>/`: one set of plots per results folder, so runs with different settings aren't pooled. It includes `overall_by_checkpoint.csv` (mean and stdev of explanation size, and accuracy, per checkpoint) and plots of explanation size and accuracy per class. Class 100 is labelled `junk`, and the final checkpoint is green.
 - `src/analysis/sample.py` takes the checkpoint to explain with `--checkpoint`.
 
 ### Results files
