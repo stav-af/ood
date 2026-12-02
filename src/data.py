@@ -273,6 +273,11 @@ def resolve_config(cfg: Config):
                          f"not {cfg.dataset!r}")
 
     spec = DATASETS[cfg.dataset].spec
+    for name in ("norm_mean", "norm_std"):
+        value = getattr(cfg, name)
+        if value is not None and len(value) != spec.channels:
+            raise ValueError(f"{name} needs {spec.channels} value(s) for {cfg.dataset} "
+                             f"(one per channel), got {len(value)}")
     defaults = {
         "num_classes": spec.num_classes + 1,
         "ood_label": spec.num_classes,

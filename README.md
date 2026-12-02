@@ -47,6 +47,7 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | --- | --- | --- |
 | `--dataset` | `cifar100` | Base dataset, from the `DATASETS` registry in `src/data.py` |
 | `--junk` | `imagenet` | Where the junk images come from, from the `JUNK` registry. `imagenet` only works with `cifar100` |
+| `--norm-mean`, `--norm-std` | the dataset's | Normalisation, one value per channel, e.g. `--norm-mean 0.1307 --norm-std 0.3081` for one-channel data |
 | `--data-root` | `./data` | Folder holding the `cifar` subfolder |
 | `--imagenet-root` | `./data/imagenet` | ImageNet folder (not affected by `--data-root`) |
 | `--num-workers` | `8` | DataLoader worker processes |
@@ -117,10 +118,11 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | --- | --- | --- |
 | `--n-samples` | `100` | Number of images to measure |
 | `--rex-threshold` | `0.5` | ReX minimum confidence threshold |
+| `--rex-mask-value` | `0` | Value hidden pixels get, in the normalised numbers the model sees. With normalisation, `0` is the mean colour; `-mean/std` is black |
 | `--rex-batch-size` | `128` | ReX batch size. Speed only: results are the same for any batch size |
 | `--results-name` | built from the measure settings, e.g. `n100-t0.5-r0` | Results folder inside the run |
 
-`--rex-seed` is under Seeds. ReX's mask value, the value hidden pixels get, is `rex_mask_value` in `src/config.py`: `0` on the normalised tensor, which is the mean colour. It has no flag yet.
+`--rex-seed` is under Seeds. ReX hides pixels by setting them to `--rex-mask-value` in the numbers the model sees. With normalised data, `0` is the dataset's mean colour. With unnormalised data, `0` is black.
 
 ### Runs
 
