@@ -6,7 +6,7 @@ import torch.multiprocessing
 
 from src.utils.load import load_model
 from src.train import pretrain, train
-from src.analysis.evaluate import measure
+from src.analysis.evaluate import measure, measure_parallel, start_rex_workers
 from src.config import Config
 from src.data import DATASETS, JUNK, get_mixed_dataset, resolve_config
 from src.utils.device import DEVICES, get_device
@@ -121,6 +121,9 @@ def _config_flags():
     measuring.add_argument("--rex-mask-value", type=float,
                            help="value hidden pixels get, in the normalised numbers the model "
                                 "sees (default: 0)")
+    measuring.add_argument("--rex-workers", type=positive_int,
+                           help="processes to split the measured images across (default: 1); "
+                                "speed only: results are the same")
     measuring.add_argument("--rex-batch-size", type=positive_int,
                            help="speed only: doesn't change results")
     measuring.add_argument("--results-name",
@@ -248,6 +251,16 @@ def main(cfg: Config, task):
             # built once: the data seed fixes which images are in it, so every
             # checkpoint is measured on the same images
             _, mix_test = get_mixed_dataset(cfg)
+
+            if cfg.rex_workers > 1:
+                if cfg.profile == "torch":
+                    print("--profile torch: measure is not profiled with --rex-workers > 1 "
+                          "(only training is); use --rex-workers 1 to profile measure")
+                # one pool for every checkpoint: workers build the images once
+                with start_rex_workers(cfg) as pool:
+                    for epoch, checkpoint in todo:
+                        measure_parallel(cfg, pool, checkpoint, mix_test, results, epoch)
+                return
 
             for i, (epoch, checkpoint) in enumerate(todo):
                 model = load_model(cfg, checkpoint)
