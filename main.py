@@ -36,13 +36,7 @@ def main(task):
                 del model
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
-        #not used
-        # case "measure_years":
-        #     _, in_test = get_base()
-        #     _, ood_test = get_ood()
-        #     model = load_model(epoch=0)
-        #     measure(model, in_test, idx="in_dist")
-        #     measure(model, ood_test, idx="ood_years")
+        
         case "all":
             for t in [
                 "pretrain",
