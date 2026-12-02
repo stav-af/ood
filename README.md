@@ -149,7 +149,8 @@ runs/<model>/
       results/
         n100-t0.5-r0/               one folder per set of measure settings
           measure.json
-          per_class_epoch_000.csv ...   one per measured checkpoint
+          per_class_epoch_000.csv ...   one per measured checkpoint, one row per class
+          per_image_epoch_000.csv ...   one per measured checkpoint, one row per image
         n100-t0.3-r0/               the same checkpoints, another threshold
     junk0.5-d0-t42/                 another fine-tune of the same pretrain
   pretrain-e30-s42/
@@ -159,12 +160,41 @@ runs/<model>/
 - `config.json` is written when the run starts. `settings` holds what changes the trained model: model, image size, normalisation, batch size, epochs, lr, weight decay, label smoothing, precision (resolved, so `auto` is stored as `fp16` or `fp32`), seeds, and for a fine-tune the junk fraction and junk label. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every`. A fine-tune also stores `init_from` and a copy of its pretrain run's `config.json`.
 - `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
 - The last epoch is always saved. `--save-every` adds checkpoints in between. A pretrain run saves only its last epoch.
-- `measure` measures every checkpoint in `checkpoints/`, including 0, and writes one `per_class_epoch_NNN.csv` per checkpoint into the results folder. Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
+- `measure` measures every checkpoint in `checkpoints/`, including 0, and writes two files per checkpoint into the results folder (see [Results files](#results-files)). Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
 - Each set of measure settings gets its own results folder, so one run can be measured several ways. `measure.json` holds `settings` (number of samples, ReX threshold, ReX seed, mask value), which are compared, and `recorded` (ReX batch size, ReX version, device), which aren't.
 - If the results folder exists with different `settings`, `measure` stops and lists them. Use `--results-name` for a new folder, or `--overwrite` to replace it.
-- Checkpoints that already have a results file are skipped, so running `measure` again continues where it stopped. If every checkpoint is done, no data is loaded. `--overwrite` deletes the results folder and measures every checkpoint again.
+- Checkpoints that already have both results files are skipped, so running `measure` again continues where it stopped. If every checkpoint is done, no data is loaded. `--overwrite` deletes the results folder and measures every checkpoint again.
 - `src/analysis/visualize.py` looks for `per_class_epoch_*.csv` files under `runs/` (`--results-dir`), and adds the results folder and its `measure.json` settings as columns.
 - `src/analysis/sample.py` takes the checkpoint to explain with `--checkpoint`.
+
+### Results files
+
+Explanation size is the fraction of pixels in ReX's sufficient explanation, from 0 to 1.
+
+`per_image_epoch_NNN.csv` has one row per measured image:
+
+| Column | Meaning |
+| --- | --- |
+| `idx` | Checkpoint epoch |
+| `image` | The image's index in the mixed test set |
+| `true_class` | The image's label. `100` (`ood_label`) is junk |
+| `pred_class` | The model's prediction |
+| `is_junk` | Whether the image is junk (`true_class` is the junk label) |
+| `correct` | Whether `pred_class` equals `true_class` |
+| `size` | Explanation size |
+| `p_junk` | The model's softmax probability for the junk label |
+| `entropy` | Entropy of the model's softmax output, in nats: 0 when it's certain, up to ln(101) ≈ 4.62 when every class is equally likely |
+
+`per_class_epoch_NNN.csv` summarises the same images by true class:
+
+| Column | Meaning |
+| --- | --- |
+| `idx` | Checkpoint epoch |
+| `class` | True class |
+| `mean`, `stdev` | Mean and standard deviation of the explanation sizes (`stdev` is 0 for a class with one image) |
+| `accuracy`, `correct`, `total` | Share, number correct, and number of images of that class |
+
+With `--n-samples 100` and 101 classes, most classes have one image, so the per-image file is the better place to compare junk and real images.
 
 ### Reusing and protecting runs
 

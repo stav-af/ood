@@ -9,6 +9,7 @@ from rex_xai.input.input_data import Data
 from src.data import stratified_subset
 from src.config import Config
 from src.utils.device import get_device
+from src.utils.naming import per_image_path, results_path
 from src.utils.runs import write_atomic
 from src.utils.seed import get_seed, seed_everything
 
@@ -41,7 +42,9 @@ def write_csv(rows, path):
     write_atomic(path, write)
 
 
-def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
+def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None):
+    """Measure one checkpoint; write its per-image and per-class CSVs into results_folder."""
+    idx = str(epoch)
     if n_samples is None:
         n_samples = cfg.test_size
 
@@ -64,7 +67,11 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
     rex.args.mask_value = cfg.rex_mask_value  # set explicitly, so it's what measure.json records
     rex.args.seed = get_seed(cfg, "rex")
 
+    # the measured images, in loader order, as indexes into the test set
+    image_indices = loader.dataset.indices
+
     results = []
+    image_rows = []
 
     correct = 0
     total = 0
@@ -114,6 +121,24 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
                 (size, true_class, pred_class, is_correct)
             )
 
+            # the model's confidence on the full image (eval mode: no randomness,
+            # so this can't change ReX's results)
+            with torch.no_grad():
+                probs = torch.softmax(model(x_batch).float(), dim=1)[0]
+            entropy = -(probs * torch.log(probs.clamp_min(1e-12))).sum().item()
+
+            image_rows.append({
+                "idx": idx,
+                "image": image_indices[total - 1],
+                "true_class": true_class,
+                "pred_class": pred_class,
+                "is_junk": true_class == cfg.ood_label,
+                "correct": is_correct,
+                "size": size,
+                "p_junk": probs[cfg.ood_label].item(),
+                "entropy": entropy,
+            })
+
             if total % 10 == 0:
                 sizes = [r[0] for r in results]
 
@@ -154,4 +179,5 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
             }
         )
 
-    write_csv(rows, out_csv)
+    write_csv(image_rows, per_image_path(results_folder, epoch))
+    write_csv(rows, results_path(results_folder, epoch))

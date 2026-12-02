@@ -13,6 +13,7 @@ runs/<model>/
       results/n100-t0.5-r0/      one folder per set of measure settings (see results_dir)
         measure.json
         per_class_epoch_000.csv ...  one per measured checkpoint
+        per_image_epoch_000.csv ...  one row per measured image
     junk0.5-d0-t42/              another fine-tune of the same pretrain
 """
 import re
@@ -94,3 +95,7 @@ def results_dir(cfg: Config, run):
 
 def results_path(results, epoch):
     return Path(results) / f"per_class_epoch_{epoch:03d}.csv"
+
+
+def per_image_path(results, epoch):
+    return Path(results) / f"per_image_epoch_{epoch:03d}.csv"

@@ -11,7 +11,7 @@ from src.config import Config
 from src.data import get_mixed_dataset
 from src.utils.device import DEVICES, get_device
 from src.utils.naming import (latest_checkpoint, list_checkpoints, pretrain_run_dir,
-                              results_dir, results_path, run_dir)
+                              per_image_path, results_dir, results_path, run_dir)
 from src.utils.phase import PHASES, for_phase
 from src.utils.precision import PRECISIONS, resolve_precision
 from src.utils.runs import RunMismatch, start_run
@@ -207,7 +207,7 @@ def main(cfg: Config, task):
             # except those already measured with these settings
             todo = []
             for epoch, checkpoint in list_checkpoints(run):
-                if results_path(results, epoch).exists():
+                if results_path(results, epoch).exists() and per_image_path(results, epoch).exists():
                     print(f"Checkpoint {epoch} already measured: skipping")
                 else:
                     todo.append((epoch, checkpoint))
@@ -222,7 +222,7 @@ def main(cfg: Config, task):
 
             for epoch, checkpoint in todo:
                 model = load_model(cfg, checkpoint)
-                measure(cfg, model, mix_test, results_path(results, epoch), idx=str(epoch))
+                measure(cfg, model, mix_test, results, epoch)
 
                 del model
                 if device == "cuda":
