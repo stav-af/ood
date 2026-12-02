@@ -13,7 +13,7 @@ def load_model(model=cfg.model, epoch=0):
     print(f"Loading {model} at checkpoint {epoch}")
     location = pretrained_model_location() if epoch == 0 else model_location(epoch)
 
-    model = timm.create_model(model, pretrained=True, num_classes=101)
+    model = timm.create_model(model, pretrained=False, num_classes=cfg.num_classes)
     state = torch.load(location, map_location = "cpu", weights_only=False)
     
     model.load_state_dict(state)

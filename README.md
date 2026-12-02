@@ -12,4 +12,9 @@ Then run the main file with:
 
 ## TODO:
 
-This repository has been developed for CIFAR/IMAGENET. This version is configured to exit early if those arent present. Your task is to refactor this repository so that it can run locally with MNIST, and perhaps to generate some OOD data for MNIST with which to trian.
+Change the values for years, epoch, test_size and per_class to run biggesttest for results
+
+python3 main.py pretrain
+python3 main.py train
+python3 main.py measure
+python3 make_tables.py

@@ -9,6 +9,7 @@ from src.train import pretrain, train
 from src.analysis.evaluate import measure
 from src.config import Config
 from src.data import get_mixed_dataset
+# from src.data import get_base, get_ood   # only for the year-split measure_years below
 
 
 # avoid overloading filedescriptor count
@@ -26,7 +27,7 @@ def main(task):
         case "pretrain": pretrain()
         case "train": train()
         case "measure":
-            for i in range(cfg.epochs):
+            for i in range(cfg.epochs + 1):   # 0 = pretrained, then every epoch
                 _, mix_test = get_mixed_dataset()
                 
                 model = load_model(epoch=i)
@@ -35,6 +36,13 @@ def main(task):
                 del model
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
+        #not used
+        # case "measure_years":
+        #     _, in_test = get_base()
+        #     _, ood_test = get_ood()
+        #     model = load_model(epoch=0)
+        #     measure(model, in_test, idx="in_dist")
+        #     measure(model, ood_test, idx="ood_years")
         case "all":
             for t in [
                 "pretrain",

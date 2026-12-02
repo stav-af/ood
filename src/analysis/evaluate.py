@@ -58,7 +58,7 @@ def measure(model, data, n_samples=cfg.test_size, idx=""):
 
     loader = stratified_subset(data, n_samples)
 
-    rex = ReX(model, ["N", 3, 224, 224], device, "RGB")
+    rex = ReX(model, ["N", 3, cfg.img_size, cfg.img_size], device, "RGB")
     rex.args.minimum_confidence_threshold = 0.5
     rex.args.batch_size = 128
     rex.args.seed = 0
@@ -80,7 +80,7 @@ def measure(model, data, n_samples=cfg.test_size, idx=""):
 
             d = Data(
                 input=tensor_to_pil(x[0], mean=mean, std=std),
-                model_shape=["N", 3, 224, 224],
+                model_shape=["N", 3, cfg.img_size, cfg.img_size],
                 device=device,
                 mode="RGB",
                 process=False,

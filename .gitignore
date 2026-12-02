@@ -8,3 +8,6 @@ models/*
 results/*
 **.pth
 k8s/*
+venv/
+results_tables_*.md
+MNIST_data.py
