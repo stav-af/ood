@@ -11,7 +11,7 @@ from src.config import Config
 from src.data import get_mixed_dataset
 from src.utils.device import DEVICES, get_device
 from src.utils.naming import (latest_checkpoint, list_checkpoints, pretrain_run_dir,
-                              results_path, run_dir)
+                              per_image_path, results_dir, results_path, run_dir)
 from src.utils.phase import PHASES, for_phase
 from src.utils.precision import PRECISIONS, resolve_precision
 from src.utils.runs import RunMismatch, start_run
@@ -110,7 +110,11 @@ def _config_flags():
     measuring.add_argument("--n-samples", dest="test_size", type=positive_int,
                            help="number of images to measure")
     measuring.add_argument("--rex-threshold", type=fraction)
-    measuring.add_argument("--rex-batch-size", type=positive_int)
+    measuring.add_argument("--rex-batch-size", type=positive_int,
+                           help="speed only: doesn't change results")
+    measuring.add_argument("--results-name",
+                           help="results folder inside the run "
+                                "(default: built from the measure settings, e.g. n100-t0.5-r0)")
 
     system = flags.add_argument_group("system")
     system.add_argument("--device", choices=DEVICES, help="default: auto")
@@ -158,6 +162,7 @@ def print_dry_run(cfg: Config, task):
               f"wd {phase_cfg.wd}, label smoothing {phase_cfg.train_label_smoothing}")
     print(f"pretrain run: {pretrain_run_dir(cfg)}")
     print(f"fine-tune run: {run_dir(cfg)}")
+    print(f"results: {results_dir(cfg, run_dir(cfg))}")
 
 
 def parse_args(argv=None):
@@ -194,14 +199,30 @@ def main(cfg: Config, task):
                 train(cfg)
         case "measure":
             run = run_dir(cfg)
-            start_run(run, cfg, "measure")
+            results = results_dir(cfg, run)
+            # checks the run and results/<name>/measure.json; --overwrite empties the folder
+            start_run(run, cfg, "measure", results=results)
 
-            # every checkpoint the run saved, 0 (the starting weights) to the last
+            # every checkpoint the run saved, 0 (the starting weights) to the last,
+            # except those already measured with these settings
+            todo = []
             for epoch, checkpoint in list_checkpoints(run):
-                _, mix_test = get_mixed_dataset(cfg)
+                if results_path(results, epoch).exists() and per_image_path(results, epoch).exists():
+                    print(f"Checkpoint {epoch} already measured: skipping")
+                else:
+                    todo.append((epoch, checkpoint))
 
+            if not todo:
+                print(f"Every checkpoint in {run} is already measured in {results.name}")
+                return
+
+            # built once: the data seed fixes which images are in it, so every
+            # checkpoint is measured on the same images
+            _, mix_test = get_mixed_dataset(cfg)
+
+            for epoch, checkpoint in todo:
                 model = load_model(cfg, checkpoint)
-                measure(cfg, model, mix_test, results_path(run), idx=str(epoch))
+                measure(cfg, model, mix_test, results, epoch)
 
                 del model
                 if device == "cuda":

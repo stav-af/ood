@@ -65,7 +65,7 @@ class Config:
 
     # measure (ReX)
     rex_threshold: float = 0.5
-    rex_batch_size: int = 128
-    # used by measure to un-normalise images (CIFAR stats)
-    rex_mean: tuple[float, ...] = (0.5071, 0.4867, 0.4408)
-    rex_std: tuple[float, ...] = (0.2675, 0.2565, 0.2761)
+    rex_batch_size: int = 128  # speed only: results are the same for any batch size
+    # value hidden pixels are set to, on the normalised tensor (0 = the mean colour)
+    rex_mask_value: float = 0
+    results_name: str | None = None  # None: built from the measure settings, e.g. n100-t0.5-r0

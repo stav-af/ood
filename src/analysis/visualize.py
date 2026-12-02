@@ -1,4 +1,5 @@
 import os
+import json
 import argparse
 import numpy as np
 import pandas as pd
@@ -58,11 +59,17 @@ def add_class_labels(df):
 def collate_results(results_dir):
     frames = []
 
-    for csv_path in Path(results_dir).rglob("per_class.csv"):
+    for csv_path in Path(results_dir).rglob("per_class_epoch_*.csv"):
         df = pd.read_csv(csv_path)
 
-        # <runs-dir>/<model>/<pretrain run>/<run>/results/per_class.csv
-        run = csv_path.parent.parent
+        # <runs-dir>/<model>/<pretrain run>/<run>/results/<results name>/per_class_epoch_NNN.csv
+        results = csv_path.parent
+        run = results.parent.parent
+        df["results"] = results.name
+        measure_file = results / "measure.json"
+        if measure_file.exists():
+            for name, value in json.loads(measure_file.read_text())["settings"].items():
+                df[name] = value
         df["run"] = run.name
         df["pretrain"] = run.parent.name
         df["model"] = run.parent.parent.name
@@ -71,7 +78,7 @@ def collate_results(results_dir):
 
     if not frames:
         raise RuntimeError(
-            f"No per_class.csv files found in {results_dir}"
+            f"No per_class_epoch_*.csv files found in {results_dir}"
         )
 
     return pd.concat(frames, ignore_index=True)

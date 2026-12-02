@@ -1,7 +1,6 @@
 import torch
 import statistics
 from torch.utils.data import DataLoader
-import os
 import csv
 
 from rex_xai.lib import ReX
@@ -10,6 +9,8 @@ from rex_xai.input.input_data import Data
 from src.data import stratified_subset
 from src.config import Config
 from src.utils.device import get_device
+from src.utils.naming import per_image_path, results_path
+from src.utils.runs import write_atomic
 from src.utils.seed import get_seed, seed_everything
 
 from PIL import Image
@@ -26,21 +27,24 @@ def tensor_to_pil(x, mean, std):
     return Image.fromarray(x)
 
 
-def record(data, path="results/ood.csv"):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+def write_csv(rows, path):
+    """Write all rows to path, replacing any old file.
 
-    write_header = not os.path.exists(path) or os.path.getsize(path) == 0
-
-    with open(path, "a", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=data.keys())
-
-        if write_header:
+    Written whole at the end, so an interrupted measure leaves no file
+    and the checkpoint is measured again next time.
+    """
+    def write(tmp):
+        with open(tmp, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=rows[0].keys())
             writer.writeheader()
+            writer.writerows(rows)
 
-        writer.writerow(data)
+    write_atomic(path, write)
 
 
-def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
+def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None):
+    """Measure one checkpoint; write its per-image and per-class CSVs into results_folder."""
+    idx = str(epoch)
     if n_samples is None:
         n_samples = cfg.test_size
 
@@ -60,15 +64,23 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
     rex = ReX(model, ["N", 3, cfg.image_size, cfg.image_size], device, "RGB")
     rex.args.minimum_confidence_threshold = cfg.rex_threshold
     rex.args.batch_size = cfg.rex_batch_size
+    rex.args.mask_value = cfg.rex_mask_value  # set explicitly, so it's what measure.json records
     rex.args.seed = get_seed(cfg, "rex")
 
+    # the measured images, in loader order, as indexes into the test set
+    image_indices = loader.dataset.indices
+
     results = []
+    image_rows = []
 
     correct = 0
     total = 0
 
     for batch_x, batch_y in loader:
         for x, y in zip(batch_x, batch_y):
+            # x is already one image, [3, H, W]. squeeze(0) and the ndim check
+            # are left from when the loader gave one image per batch
+            # ([1, 3, H, W]); they no longer change anything.
             x = x.squeeze(0).to(device, non_blocking=True)
             y = y.to(device)
 
@@ -78,7 +90,8 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
                 x_batch = x
 
             d = Data(
-                input=tensor_to_pil(x[0], mean=cfg.rex_mean, std=cfg.rex_std),
+                # only used if ReX saves or draws the image; the explanation uses d.data
+                input=tensor_to_pil(x, mean=cfg.norm_mean, std=cfg.norm_std),
                 model_shape=["N", 3, cfg.image_size, cfg.image_size],
                 device=device,
                 mode="RGB",
@@ -108,6 +121,24 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
                 (size, true_class, pred_class, is_correct)
             )
 
+            # the model's confidence on the full image (eval mode: no randomness,
+            # so this can't change ReX's results)
+            with torch.no_grad():
+                probs = torch.softmax(model(x_batch).float(), dim=1)[0]
+            entropy = -(probs * torch.log(probs.clamp_min(1e-12))).sum().item()
+
+            image_rows.append({
+                "idx": idx,
+                "image": image_indices[total - 1],
+                "true_class": true_class,
+                "pred_class": pred_class,
+                "is_junk": true_class == cfg.ood_label,
+                "correct": is_correct,
+                "size": size,
+                "p_junk": probs[cfg.ood_label].item(),
+                "entropy": entropy,
+            })
+
             if total % 10 == 0:
                 sizes = [r[0] for r in results]
 
@@ -124,6 +155,7 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
 
     
     # Results shape: (size, true_class, pred_class, is_correct)
+    rows = []
     for cls in sorted(set(r[1] for r in results)):
         cls_rows = [r for r in results if r[1] == cls]
 
@@ -131,7 +163,7 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
         cls_correct = sum(1 for r in cls_rows if r[3])
         cls_total = len(cls_rows)
 
-        record(
+        rows.append(
             {
                 "idx": idx,
                 "class": cls,
@@ -144,6 +176,8 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
                 "accuracy": cls_correct / cls_total,
                 "correct": cls_correct,
                 "total": cls_total,
-            },
-            out_csv,
+            }
         )
+
+    write_csv(image_rows, per_image_path(results_folder, epoch))
+    write_csv(rows, results_path(results_folder, epoch))

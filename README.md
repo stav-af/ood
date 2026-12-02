@@ -115,7 +115,10 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | --- | --- | --- |
 | `--n-samples` | `100` | Number of images to measure |
 | `--rex-threshold` | `0.5` | ReX minimum confidence threshold |
-| `--rex-batch-size` | `128` | ReX batch size |
+| `--rex-batch-size` | `128` | ReX batch size. Speed only: results are the same for any batch size |
+| `--results-name` | built from the measure settings, e.g. `n100-t0.5-r0` | Results folder inside the run |
+
+`--rex-seed` is under Seeds. ReX's mask value, the value hidden pixels get, is `rex_mask_value` in `src/config.py`: `0` on the normalised tensor, which is the mean colour. It has no flag yet.
 
 ### Runs
 
@@ -124,7 +127,7 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--runs-dir` | `runs` | Root folder for all runs |
 | `--init-from` | `<runs-dir>/<model>/pretrain-e<pretrain epochs>-s<pretrain seed>` | The pretrain run folder that `pretrain` writes and `train` starts from |
 | `--run-name` | built from the junk fraction and seeds, e.g. `junk0.2-d0-t42` | The fine-tune run, inside the pretrain run, that `train` writes and `measure` reads |
-| `--overwrite` | off | Replace a run that has different settings, or rerun a finished one |
+| `--overwrite` | off | Replace a run that has different settings, or rerun a finished one. With `measure`, replace the results folder and measure every checkpoint again |
 
 In default fine-tune names, `s` is used when the data and train seeds are equal (`--seed 7` gives `junk0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
 
@@ -143,18 +146,55 @@ runs/<model>/
       history.jsonl
       checkpoints/epoch_000.pth     copy of the pretrain checkpoint it started from
                   epoch_001.pth ...
-      results/per_class.csv
+      results/
+        n100-t0.5-r0/               one folder per set of measure settings
+          measure.json
+          per_class_epoch_000.csv ...   one per measured checkpoint, one row per class
+          per_image_epoch_000.csv ...   one per measured checkpoint, one row per image
+        n100-t0.3-r0/               the same checkpoints, another threshold
     junk0.5-d0-t42/                 another fine-tune of the same pretrain
   pretrain-e30-s42/
     junk0.2-d0-t42/                 same fine-tune settings, different pretrain
 ```
 
 - `config.json` is written when the run starts. `settings` holds what changes the trained model: model, image size, normalisation, batch size, epochs, lr, weight decay, label smoothing, precision (resolved, so `auto` is stored as `fp16` or `fp32`), seeds, and for a fine-tune the junk fraction and junk label. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every`. A fine-tune also stores `init_from` and a copy of its pretrain run's `config.json`.
-- `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
+- `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
 - The last epoch is always saved. `--save-every` adds checkpoints in between. A pretrain run saves only its last epoch.
-- `measure` measures every checkpoint in `checkpoints/`, including 0.
-- `src/analysis/visualize.py` looks for `per_class.csv` files under `runs/` (`--results-dir`).
+- `measure` measures every checkpoint in `checkpoints/`, including 0, and writes two files per checkpoint into the results folder (see [Results files](#results-files)). Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
+- Each set of measure settings gets its own results folder, so one run can be measured several ways. `measure.json` holds `settings` (number of samples, ReX threshold, ReX seed, mask value), which are compared, and `recorded` (ReX batch size, ReX version, device), which aren't.
+- If the results folder exists with different `settings`, `measure` stops and lists them. Use `--results-name` for a new folder, or `--overwrite` to replace it.
+- Checkpoints that already have both results files are skipped, so running `measure` again continues where it stopped. If every checkpoint is done, no data is loaded. `--overwrite` deletes the results folder and measures every checkpoint again.
+- `src/analysis/visualize.py` looks for `per_class_epoch_*.csv` files under `runs/` (`--results-dir`), and adds the results folder and its `measure.json` settings as columns.
 - `src/analysis/sample.py` takes the checkpoint to explain with `--checkpoint`.
+
+### Results files
+
+Explanation size is the fraction of pixels in ReX's sufficient explanation, from 0 to 1.
+
+`per_image_epoch_NNN.csv` has one row per measured image:
+
+| Column | Meaning |
+| --- | --- |
+| `idx` | Checkpoint epoch |
+| `image` | The image's index in the mixed test set |
+| `true_class` | The image's label. `100` (`ood_label`) is junk |
+| `pred_class` | The model's prediction |
+| `is_junk` | Whether the image is junk (`true_class` is the junk label) |
+| `correct` | Whether `pred_class` equals `true_class` |
+| `size` | Explanation size |
+| `p_junk` | The model's softmax probability for the junk label |
+| `entropy` | Entropy of the model's softmax output, in nats: 0 when it's certain, up to ln(101) ≈ 4.62 when every class is equally likely |
+
+`per_class_epoch_NNN.csv` summarises the same images by true class:
+
+| Column | Meaning |
+| --- | --- |
+| `idx` | Checkpoint epoch |
+| `class` | True class |
+| `mean`, `stdev` | Mean and standard deviation of the explanation sizes (`stdev` is 0 for a class with one image) |
+| `accuracy`, `correct`, `total` | Share, number correct, and number of images of that class |
+
+With `--n-samples 100` and 101 classes, most classes have one image, so the per-image file is the better place to compare junk and real images.
 
 ### Reusing and protecting runs
 
@@ -248,7 +288,7 @@ If a flag is missing or different, it stops and lists the difference instead of 
 - The folder path gives the model, pretrain run and fine-tune run.
 - `config.json` has every setting that affects the trained model, plus the pretrain run's settings for a fine-tune.
 - `history.jsonl` lists every command run on that folder, with the git commit, so you can see which code produced it.
-- To compare runs, read the `config.json` files under `runs/`. Every `per_class.csv` is in a folder whose `config.json` describes it.
+- To compare runs, read the `config.json` files under `runs/`. Every results file is in a run folder whose `config.json` describes it.
 
 ### Starting again
 
@@ -258,7 +298,7 @@ If a flag is missing or different, it stops and lists the difference instead of 
 ## Things to watch for
 
 - **Flags are not read back from `config.json`.** `measure` needs the same flags you trained with, both to find the run and to pass the settings check.
-- **Results are appended.** Running `measure` again on a run adds rows to its `per_class.csv`.
+- **The ReX version is recorded, not compared.** After upgrading ReX, measuring into an existing results folder mixes versions. Use `--results-name` or `--overwrite` to keep them apart.
 
 ## TODO:
 

@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 from datetime import datetime, timezone
+from importlib.metadata import version
 from pathlib import Path
 
 import torch
@@ -71,7 +72,7 @@ def _differences(saved, now, ignore=()):
     ]
 
 
-def _write_atomic(path, write):
+def write_atomic(path, write):
     """Write to path.tmp, then rename, so a crash never leaves half a file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,11 +82,11 @@ def _write_atomic(path, write):
 
 
 def save_checkpoint(model, path):
-    _write_atomic(path, lambda tmp: torch.save(model.state_dict(), tmp))
+    write_atomic(path, lambda tmp: torch.save(model.state_dict(), tmp))
 
 
 def copy_checkpoint(source, path):
-    _write_atomic(path, lambda tmp: shutil.copyfile(source, tmp))
+    write_atomic(path, lambda tmp: shutil.copyfile(source, tmp))
 
 
 def _clear_outputs(run):
@@ -106,11 +107,64 @@ def _git(*args):
     return result.stdout.strip()
 
 
-def _log_launch(run, cfg, task, outcome):
+def measure_settings(cfg: Config):
+    """The settings that decide measure's results. The guard compares these."""
+    return {
+        "n_samples": cfg.test_size,
+        "rex_threshold": cfg.rex_threshold,
+        "rex_seed": get_seed(cfg, "rex"),
+        "rex_mask_value": cfg.rex_mask_value,
+    }
+
+
+def _prepare_results(results, cfg: Config):
+    """Check a results folder against its measure.json, or create it.
+
+    Returns what happened: "started" or "overwritten".
+    """
+    results = Path(results)
+    measure_file = results / "measure.json"
+    saved = json.loads(measure_file.read_text()) if measure_file.exists() else None
+    settings = measure_settings(cfg)
+    outcome = "started"
+
+    if saved is not None:
+        if cfg.overwrite:
+            print(f"--overwrite: deleting the results in {results}")
+            shutil.rmtree(results)
+            saved = None
+            outcome = "overwritten"
+        else:
+            changed = _differences(saved["settings"], settings)
+            if changed:
+                raise RunMismatch(
+                    f"{results} holds results measured with different settings:\n"
+                    + "\n".join(changed)
+                    + "\nUse --results-name for a new results folder, or --overwrite to replace these."
+                )
+
+    if saved is None:
+        record = {
+            "settings": settings,
+            # recorded, not compared: batch size doesn't change results,
+            # and a ReX upgrade shouldn't block measuring
+            "recorded": {
+                "rex_batch_size": cfg.rex_batch_size,
+                "rex_xai_version": version("rex-xai"),
+                "device": str(get_device(cfg)),
+            },
+        }
+        write_atomic(measure_file, lambda tmp: tmp.write_text(json.dumps(record, indent=2) + "\n"))
+
+    return outcome
+
+
+def _log_launch(run, cfg, task, outcome, results=None):
     status = _git("status", "--porcelain", "--untracked-files=no")
     launch = {
         "task": task,
         "outcome": outcome,
+        **({"results": str(Path(results).relative_to(run))} if results is not None else {}),
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_commit": _git("rev-parse", "HEAD"),
         "git_uncommitted_changes": None if status is None else bool(status),
@@ -124,12 +178,13 @@ def _log_launch(run, cfg, task, outcome):
         f.write(json.dumps(launch) + "\n")
 
 
-def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None):
+def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None, results=None):
     """Check the run folder before a task, and log the launch in it.
 
-    task is "pretrain", "train" or "measure". Returns True when the run
-    already finished with the same settings, so the task can be skipped.
-    Raises RunMismatch when the folder holds a run with different settings.
+    task is "pretrain", "train" or "measure" (which also needs the results
+    folder). Returns True when the run already finished with the same
+    settings, so the task can be skipped. Raises RunMismatch when the folder
+    holds a run, or results, with different settings.
     """
     run = Path(run)
     kind = "pretrain" if task == "pretrain" else "fine-tune"
@@ -148,7 +203,8 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None):
                 f"{run} was trained with different settings:\n" + "\n".join(changed)
                 + "\nPass the settings it was trained with."
             )
-        _log_launch(run, cfg, task, "started")
+        outcome = _prepare_results(results, cfg)
+        _log_launch(run, cfg, task, outcome, results=results)
         return False
 
     outcome = "started"
@@ -193,7 +249,7 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None):
             config["init_from"] = str(init_from)
             # a copy, so the record survives if the pretrain run is moved or deleted
             config["init_from_config"] = json.loads((init_from / "config.json").read_text())
-        _write_atomic(config_file, lambda tmp: tmp.write_text(json.dumps(config, indent=2) + "\n"))
+        write_atomic(config_file, lambda tmp: tmp.write_text(json.dumps(config, indent=2) + "\n"))
 
     _log_launch(run, cfg, task, outcome)
     return False
