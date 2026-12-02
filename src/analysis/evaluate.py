@@ -17,13 +17,15 @@ from PIL import Image
 
 
 def tensor_to_pil(x, mean, std):
-    # x: [3, H, W]
+    # x: [C, H, W] with C = 3 (RGB picture) or 1 (greyscale picture)
     x = x.detach().cpu().clone()
-    mean = torch.tensor(mean).view(3, 1, 1)
-    std = torch.tensor(std).view(3, 1, 1)
+    mean = torch.tensor(mean).view(-1, 1, 1)
+    std = torch.tensor(std).view(-1, 1, 1)
     x = x * std + mean
     x = x.clamp(0, 1)
     x = (x * 255).byte().permute(1, 2, 0).numpy()
+    if x.shape[2] == 1:
+        x = x[:, :, 0]  # greyscale: PIL wants [H, W]
     return Image.fromarray(x)
 
 
@@ -63,6 +65,8 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None):
 
     # the dataset's image shape, e.g. ["N", 3, 224, 224] for CIFAR-100
     model_shape = ["N", *image_shape(cfg)]
+    # "RGB" is ReX's only image mode; it masks every channel at a pixel, so it
+    # works for one-channel images too
     rex = ReX(model, model_shape, device, "RGB")
     rex.args.minimum_confidence_threshold = cfg.rex_threshold
     rex.args.batch_size = cfg.rex_batch_size
@@ -80,16 +84,10 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None):
 
     for batch_x, batch_y in loader:
         for x, y in zip(batch_x, batch_y):
-            # x is already one image, [3, H, W]. squeeze(0) and the ndim check
-            # are left from when the loader gave one image per batch
-            # ([1, 3, H, W]); they no longer change anything.
-            x = x.squeeze(0).to(device, non_blocking=True)
+            # x is one image, [C, H, W]; the model and ReX take a batch, [1, C, H, W]
+            x = x.to(device, non_blocking=True)
             y = y.to(device)
-
-            if x.ndim == 3:
-                x_batch = x.unsqueeze(0)
-            else:
-                x_batch = x
+            x_batch = x.unsqueeze(0)
 
             d = Data(
                 # only used if ReX saves or draws the image; the explanation uses d.data

@@ -157,9 +157,13 @@ def build_config(args):
     # lists from nargs="+" become tuples, like the Config defaults
     overrides = {name: tuple(value) if isinstance(value, list) else value
                  for name, value in overrides.items()}
+    # defaults, then the dataset's preset (e.g. mnist: MLP, FashionMNIST junk),
+    # then the flags given, which always win
+    dataset = overrides.get("dataset", Config().dataset)
+    cfg = replace(Config(), **DATASETS[dataset].preset)
     # fills the settings the dataset decides (classes, junk label, image size,
     # normalisation) and rejects unknown or incompatible dataset/junk names
-    return resolve_config(replace(Config(), **overrides))
+    return resolve_config(replace(cfg, **overrides))
 
 
 def print_dry_run(cfg: Config, task):
