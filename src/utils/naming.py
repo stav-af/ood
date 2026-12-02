@@ -1,11 +1,11 @@
 """Where a run's files go. Nothing here reads or writes files.
 
-runs/<model>/
+runs/<dataset>/<model>/
   pretrain-e12-s42/              a pretrain run (see pretrain_run_dir)
     config.json
     history.jsonl
     checkpoints/epoch_012.pth
-    junk0.2-d0-t42/              a fine-tune of that pretrain (see run_dir)
+    imagenet0.2-d0-t42/          a fine-tune of that pretrain (see run_dir)
       config.json
       history.jsonl
       checkpoints/epoch_000.pth  copy of the pretrain checkpoint it started from
@@ -14,7 +14,7 @@ runs/<model>/
         measure.json
         per_class_epoch_000.csv ...  one per measured checkpoint
         per_image_epoch_000.csv ...  one row per measured image
-    junk0.5-d0-t42/              another fine-tune of the same pretrain
+    imagenet0.5-d0-t42/          another fine-tune of the same pretrain
 """
 import re
 from pathlib import Path
@@ -24,7 +24,7 @@ from src.utils.seed import get_seed
 
 
 def model_runs_dir(cfg: Config):
-    return Path(cfg.runs_dir) / cfg.model
+    return Path(cfg.runs_dir) / cfg.dataset / cfg.model
 
 
 def _seed_part(cfg: Config, kinds):
@@ -41,7 +41,8 @@ def default_pretrain_name(cfg: Config):
 
 def default_run_name(cfg: Config):
     # :g prints 0.2 as "0.2" and 0.25 as "0.25", not "0.200000"
-    return f"junk{cfg.ood_mix:g}-{_seed_part(cfg, ['data', 'train'])}"
+    # the junk source and fraction, e.g. imagenet0.2
+    return f"{cfg.junk}{cfg.ood_mix:g}-{_seed_part(cfg, ['data', 'train'])}"
 
 
 def pretrain_run_dir(cfg: Config):

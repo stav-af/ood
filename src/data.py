@@ -1,5 +1,7 @@
 import torch
 
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from torch.utils.data import Dataset, DataLoader, ConcatDataset, Subset
 from torchvision import datasets, transforms
 from collections import defaultdict
@@ -125,13 +127,84 @@ def _get_mean_std(cfg: Config, ds):
     return mean, std
 
 
-def get_ood(
-    cfg: Config,
-    imagenet_root=None,
-    excluded_idxs=IN_CIFAR_CLASSES,
-):
-    if imagenet_root is None:
-        imagenet_root = cfg.imagenet_root
+# ---------------------------------------------------------------------------
+# Registries
+#
+# DATASETS: name -> DatasetEntry(spec, build). build(cfg) returns the clean
+#   (train, test) datasets. The spec holds the dataset's fixed facts, so the
+#   config can be resolved without touching the disk.
+# JUNK: name -> JunkEntry(build, datasets). build(cfg, base_train, base_test)
+#   returns (base_train, base_test, junk_train, junk_test), with every junk
+#   image labelled cfg.ood_label. Taking the base sets lets junk be either a
+#   second dataset (imagenet: base returned unchanged) or a rule that moves
+#   some base images into junk (Stav's marine branch).
+#
+# Builders return Datasets; loaders are made in one place, make_loader.
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class DatasetSpec:
+    num_classes: int  # real classes, not counting junk
+    channels: int
+    image_size: int
+    mean: tuple[float, ...]  # normalisation the data is loaded with
+    std: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class DatasetEntry:
+    spec: DatasetSpec
+    build: Callable  # (cfg) -> (train_ds, test_ds)
+
+
+@dataclass(frozen=True)
+class JunkEntry:
+    build: Callable  # (cfg, base_train, base_test) -> (base_train, base_test, junk_train, junk_test)
+    datasets: tuple[str, ...] | None = None  # base datasets it works with; None: any
+
+
+def make_loader(cfg: Config, ds):
+    return DataLoader(ds, **_dataloader_kwargs(cfg))
+
+
+def _missing(what, root, error):
+    return FileNotFoundError(
+        f"{what} not found in {root} ({error}). "
+        "Download it there, or point --data-root / --imagenet-root at it."
+    )
+
+
+def build_cifar100(cfg: Config):
+    data_root = f"{cfg.data_root}/cifar"
+
+    print("Loading CIFAR")
+
+    # UNUSED: stats_train_ds and loader below only feed _get_mean_std, which
+    # ignores them and returns cfg.norm_mean / cfg.norm_std. If removed, keep
+    # the try/except: it is also the check that CIFAR is installed.
+    stats_tf = transforms.Compose([transforms.ToTensor()])
+
+    try:
+        stats_train_ds = datasets.CIFAR100(
+            root=data_root, train=True, download=False, transform=stats_tf
+        )
+    except RuntimeError as error:
+        raise _missing("CIFAR-100", data_root, error) from error
+
+    loader = make_loader(cfg, stats_train_ds)
+
+    mean, std = _get_mean_std(cfg, loader)
+    train_tf, test_tf = _get_transforms(cfg, mean, std)
+
+    train_ds = datasets.CIFAR100(root=data_root, train=True, download=True, transform=train_tf)
+    test_ds = datasets.CIFAR100(root=data_root, train=False, download=True, transform=test_tf)
+
+    return train_ds, test_ds
+
+
+def imagenet_junk(cfg: Config, base_train, base_test, excluded_idxs=IN_CIFAR_CLASSES):
+    """ImageNet images outside CIFAR-like classes, as junk. The base sets are unchanged."""
+    imagenet_root = cfg.imagenet_root
 
     print("Getting ImageNet")
 
@@ -148,85 +221,99 @@ def get_ood(
 
     try:
         stats_train_base = datasets.ImageNet(root=imagenet_root, split="train", transform=stats_tf)
-    except:
-        print("Looks like ImageNet is not installed locally! Try with MNIST")
-        exit()
+    except (RuntimeError, FileNotFoundError) as error:
+        raise _missing("ImageNet", imagenet_root, error) from error
 
     print("filtering imagenet")
-    stats_train_ds = DataLoader(
-        FilterByClassIdx(cfg, stats_train_base, excluded_idxs),
-        **_dataloader_kwargs(cfg)
-    )
+    stats_train_ds = make_loader(cfg, FilterByClassIdx(cfg, stats_train_base, excluded_idxs))
 
     # mean, std = _get_mean_std(stats_train_ds)
     mean, std = cfg.norm_mean, cfg.norm_std
-    
+
     train_tf, test_tf = _get_transforms(cfg, mean, std)
-    
+
     train_base = datasets.ImageNet(root=imagenet_root, split="train", transform=train_tf)
     val_base   = datasets.ImageNet(root=imagenet_root, split="val",   transform=test_tf)
 
-    ood_train_ds = FilterByClassIdx(cfg, train_base, excluded_idxs)
-    ood_val_ds   = FilterByClassIdx(cfg, val_base, excluded_idxs)
+    junk_train = FilterByClassIdx(cfg, train_base, excluded_idxs)
+    junk_test = FilterByClassIdx(cfg, val_base, excluded_idxs)
 
-    ood_train_loader = DataLoader(ood_train_ds, **_dataloader_kwargs(cfg))
-    ood_val_loader = DataLoader(ood_val_ds, **_dataloader_kwargs(cfg))
-
-    return ood_train_loader, ood_val_loader
+    return base_train, base_test, junk_train, junk_test
 
 
+DATASETS = {
+    "cifar100": DatasetEntry(
+        # normalised with ImageNet stats, as before (see _get_mean_std)
+        spec=DatasetSpec(num_classes=100, channels=3, image_size=224,
+                         mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
+        build=build_cifar100,
+    ),
+}
 
-def get_base(cfg: Config, data_root=None):
-    if data_root is None:
-        data_root = f"{cfg.data_root}/cifar"
-
-    print("Loading CIFAR")
-
-    # UNUSED: stats_train_ds and loader below only feed _get_mean_std, which
-    # ignores them and returns cfg.norm_mean / cfg.norm_std. If removed, keep
-    # the try/except: it is also the check that CIFAR is installed.
-    stats_tf = transforms.Compose([transforms.ToTensor()])
-
-    try:
-        stats_train_ds = datasets.CIFAR100(
-            root=data_root, train=True, download=False, transform=stats_tf
-        )
-    except RuntimeError:
-        print("Looks like CIFAR is not installed locally! Try with MNIST")
-        exit()
-
-    loader = DataLoader(
-        stats_train_ds,
-        **_dataloader_kwargs(cfg)
-    )
-
-    mean, std = _get_mean_std(cfg, loader)
-    train_tf, test_tf = _get_transforms(cfg, mean, std)
-
-    train_ds = datasets.CIFAR100(
-        root=data_root,
-        train=True,
-        download=True,
-        transform=train_tf,
-    )
-
-    test_ds = datasets.CIFAR100(
-        root=data_root,
-        train=False,
-        download=True,
-        transform=test_tf,
-    )
-
-    train_loader = DataLoader(train_ds, **_dataloader_kwargs(cfg))
-    test_loader = DataLoader(test_ds, **_dataloader_kwargs(cfg))
-
-    return train_loader, test_loader
+JUNK = {
+    # excluded classes are CIFAR-like ImageNet classes, so only for CIFAR-100
+    "imagenet": JunkEntry(build=imagenet_junk, datasets=("cifar100",)),
+}
 
 
-def mix_datasets(cfg: Config, a: DataLoader, b: DataLoader, p=0.2, total_size=None, seed=0):
+def resolve_config(cfg: Config):
+    """Check the dataset and junk names, and fill the settings the dataset decides.
+
+    Fields left as None are filled from the dataset's spec: num_classes (its
+    classes plus the junk class), ood_label (the junk class: the last one),
+    image_size, norm_mean and norm_std. Safe to call more than once.
+    """
+    if cfg.dataset not in DATASETS:
+        raise ValueError(f"unknown dataset {cfg.dataset!r}; choose from {', '.join(DATASETS)}")
+    if cfg.junk not in JUNK:
+        raise ValueError(f"unknown junk {cfg.junk!r}; choose from {', '.join(JUNK)}")
+    allowed = JUNK[cfg.junk].datasets
+    if allowed is not None and cfg.dataset not in allowed:
+        raise ValueError(f"junk {cfg.junk!r} only works with dataset {', '.join(allowed)}, "
+                         f"not {cfg.dataset!r}")
+
+    spec = DATASETS[cfg.dataset].spec
+    defaults = {
+        "num_classes": spec.num_classes + 1,
+        "ood_label": spec.num_classes,
+        "image_size": spec.image_size,
+        "norm_mean": spec.mean,
+        "norm_std": spec.std,
+    }
+    return replace(cfg, **{name: value for name, value in defaults.items()
+                           if getattr(cfg, name) is None})
+
+
+def image_shape(cfg: Config):
+    """(channels, height, width) of the images the model and ReX see."""
+    channels = DATASETS[cfg.dataset].spec.channels
+    return channels, cfg.image_size, cfg.image_size
+
+
+def _base_sets(cfg: Config):
+    return DATASETS[cfg.dataset].build(cfg)
+
+
+def _junk_sets(cfg: Config):
+    base_train, base_test = _base_sets(cfg)
+    return JUNK[cfg.junk].build(cfg, base_train, base_test)
+
+
+def get_base(cfg: Config):
+    """Loaders for the base dataset only (no junk): what pretraining sees."""
+    base_train, base_test = _base_sets(cfg)
+    return make_loader(cfg, base_train), make_loader(cfg, base_test)
+
+
+def get_junk(cfg: Config):
+    """The junk (train, test) datasets on their own, e.g. for sample.py."""
+    _, _, junk_train, junk_test = _junk_sets(cfg)
+    return junk_train, junk_test
+
+
+def mix_datasets(cfg: Config, a, b, p=0.2, total_size=None, seed=0):
+    """A loader over a random p share of b mixed into a. a and b are Datasets."""
     assert 0.0 <= p <= 1.0
-
-    a, b = a.dataset, b.dataset
 
     if total_size is None:
         if p == 0:
@@ -253,14 +340,15 @@ def mix_datasets(cfg: Config, a: DataLoader, b: DataLoader, p=0.2, total_size=No
         Subset(b, idx_b),
     ])
 
-    return DataLoader(mixed, **_dataloader_kwargs(cfg))
+    return make_loader(cfg, mixed)
+
 
 def get_mixed_dataset(cfg: Config):
-    base_train, base_test = get_base(cfg)
-    ood_train, ood_test = get_ood(cfg)
+    """Loaders for the base dataset with junk mixed in: what fine-tuning and measure see."""
+    base_train, base_test, junk_train, junk_test = _junk_sets(cfg)
 
-    mix_train = mix_datasets(cfg, base_train, ood_train, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
-    mix_test = mix_datasets(cfg, base_test, ood_test, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
+    mix_train = mix_datasets(cfg, base_train, junk_train, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
+    mix_test = mix_datasets(cfg, base_test, junk_test, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
 
     return mix_train, mix_test
 

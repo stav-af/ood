@@ -9,7 +9,7 @@ from rex_xai.lib import ReX
 from rex_xai.input.input_data import Data
 
 from src.analysis.evaluate import tensor_to_pil
-from src.data import get_base, get_ood
+from src.data import get_junk, image_shape, resolve_config
 from src.config import Config
 from src.utils.device import get_device
 from src.utils.seed import get_seed, seed_everything
@@ -80,14 +80,15 @@ def save_rex_example(cfg: Config, model, x, y, idx, out_dir, device):
     x = x.to(device)
     x_batch = x.unsqueeze(0) if x.ndim == 3 else x
 
-    rex = ReX(model, ["N", 3, 224, 224], device, "RGB")
+    model_shape = ["N", *image_shape(cfg)]  # the dataset's image shape
+    rex = ReX(model, model_shape, device, "RGB")
     rex.args.minimum_confidence_threshold = 0.5
     rex.args.batch_size = 128
     rex.args.seed = get_seed(cfg, "rex")
 
     d = Data(
         input=tensor_to_pil(x, mean=mean, std=std),
-        model_shape=["N", 3, 224, 224],
+        model_shape=model_shape,
         device=device,
         mode="RGB",
         process=False,
@@ -159,9 +160,9 @@ if __name__ == "__main__":
     parser.add_argument("--per-class", type=int, default=100)
     parser.add_argument("--seed", type=int, help="sets the data and ReX seeds")
     parser.add_argument("--checkpoint", required=True,
-                        help="e.g. runs/vit_base_patch16_224/junk0.2-d0-t42/checkpoints/epoch_060.pth")
+                        help="e.g. runs/cifar100/vit_base_patch16_224/pretrain-e12-s42/imagenet0.2-d0-t42/checkpoints/epoch_060.pth")
     args = parser.parse_args()
-    cfg = Config(seed=args.seed)
+    cfg = resolve_config(Config(seed=args.seed))
     seed_everything(get_seed(cfg, "data"))
 
     print("loading model")
@@ -175,7 +176,7 @@ if __name__ == "__main__":
     model.to(device)
 
     print("getting data")
-    data, _ = get_ood(cfg)
+    data, _ = get_junk(cfg)  # the junk training images, as a dataset
 
     generator = torch.Generator().manual_seed(get_seed(cfg, "data"))
     indices = torch.randperm(len(data), generator=generator)[:500].tolist()
