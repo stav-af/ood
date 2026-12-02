@@ -10,7 +10,9 @@ runs/<model>/
       history.jsonl
       checkpoints/epoch_000.pth  copy of the pretrain checkpoint it started from
                   epoch_001.pth ...
-      results/per_class.csv
+      results/n100-t0.5-r0/      one folder per set of measure settings (see results_dir)
+        measure.json
+        per_class_epoch_000.csv ...  one per measured checkpoint
     junk0.5-d0-t42/              another fine-tune of the same pretrain
 """
 import re
@@ -81,5 +83,14 @@ def latest_checkpoint(run):
     return checkpoints[-1][1]
 
 
-def results_path(run):
-    return Path(run) / "results" / "per_class.csv"
+def default_results_name(cfg: Config):
+    return f"n{cfg.test_size}-t{cfg.rex_threshold:g}-r{get_seed(cfg, 'rex')}"
+
+
+def results_dir(cfg: Config, run):
+    """The results of one set of measure settings, inside the fine-tune run."""
+    return Path(run) / "results" / (cfg.results_name or default_results_name(cfg))
+
+
+def results_path(results, epoch):
+    return Path(results) / f"per_class_epoch_{epoch:03d}.csv"

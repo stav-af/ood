@@ -1,7 +1,6 @@
 import torch
 import statistics
 from torch.utils.data import DataLoader
-import os
 import csv
 
 from rex_xai.lib import ReX
@@ -10,6 +9,7 @@ from rex_xai.input.input_data import Data
 from src.data import stratified_subset
 from src.config import Config
 from src.utils.device import get_device
+from src.utils.runs import write_atomic
 from src.utils.seed import get_seed, seed_everything
 
 from PIL import Image
@@ -26,18 +26,19 @@ def tensor_to_pil(x, mean, std):
     return Image.fromarray(x)
 
 
-def record(data, path="results/ood.csv"):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+def write_csv(rows, path):
+    """Write all rows to path, replacing any old file.
 
-    write_header = not os.path.exists(path) or os.path.getsize(path) == 0
-
-    with open(path, "a", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=data.keys())
-
-        if write_header:
+    Written whole at the end, so an interrupted measure leaves no file
+    and the checkpoint is measured again next time.
+    """
+    def write(tmp):
+        with open(tmp, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=rows[0].keys())
             writer.writeheader()
+            writer.writerows(rows)
 
-        writer.writerow(data)
+    write_atomic(path, write)
 
 
 def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
@@ -60,6 +61,7 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
     rex = ReX(model, ["N", 3, cfg.image_size, cfg.image_size], device, "RGB")
     rex.args.minimum_confidence_threshold = cfg.rex_threshold
     rex.args.batch_size = cfg.rex_batch_size
+    rex.args.mask_value = cfg.rex_mask_value  # set explicitly, so it's what measure.json records
     rex.args.seed = get_seed(cfg, "rex")
 
     results = []
@@ -128,6 +130,7 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
 
     
     # Results shape: (size, true_class, pred_class, is_correct)
+    rows = []
     for cls in sorted(set(r[1] for r in results)):
         cls_rows = [r for r in results if r[1] == cls]
 
@@ -135,7 +138,7 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
         cls_correct = sum(1 for r in cls_rows if r[3])
         cls_total = len(cls_rows)
 
-        record(
+        rows.append(
             {
                 "idx": idx,
                 "class": cls,
@@ -148,6 +151,7 @@ def measure(cfg: Config, model, data, out_csv, n_samples=None, idx=""):
                 "accuracy": cls_correct / cls_total,
                 "correct": cls_correct,
                 "total": cls_total,
-            },
-            out_csv,
+            }
         )
+
+    write_csv(rows, out_csv)
