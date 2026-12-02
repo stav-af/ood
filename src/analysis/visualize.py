@@ -311,6 +311,103 @@ def save_per_class_bar_by_selected_idx(df, out_path, selected_idxs=None):
     plt.close()
 
 
+# reference palette: categorical slots 1 and 2, text and axis inks (light surface)
+REAL_COLOR = "#257de0"
+JUNK_COLOR = "#f47230"
+TEXT_PRIMARY = "#191919"
+TEXT_SECONDARY = "#666666"
+GRID_COLOR = "#e7e7e7"
+AXIS_COLOR = "#c2c2c2"
+
+
+def junk_vs_real_by_epoch(per_image):
+    """Per checkpoint, for junk and for real images: explanation size and p_junk."""
+    ood_label = Config().ood_label
+    df = per_image.assign(pred_junk=per_image["pred_class"] == ood_label)
+    return (
+        df.groupby(["idx", "is_junk"], as_index=False)
+        .agg(
+            images=("size", "size"),
+            size_mean=("size", "mean"),
+            size_stdev=("size", "std"),
+            p_junk_mean=("p_junk", "mean"),
+            p_junk_stdev=("p_junk", "std"),
+            predicted_junk=("pred_junk", "mean"),
+            accuracy=("correct", "mean"),
+        )
+        .sort_values(["is_junk", "idx"])
+    )
+
+
+def _style_axes(ax):
+    ax.grid(axis="y", color=GRID_COLOR, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(AXIS_COLOR)
+    ax.tick_params(colors=TEXT_SECONDARY, labelsize=9)
+    ax.xaxis.label.set_color(TEXT_SECONDARY)
+    ax.yaxis.label.set_color(TEXT_SECONDARY)
+
+
+def save_junk_vs_real(per_image, out_path, csv_path):
+    """Two panels over checkpoints: explanation size, and P(junk), for junk vs real images."""
+    summary = junk_vs_real_by_epoch(per_image)
+    summary.to_csv(csv_path, index=False)
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
+    panels = [
+        ("size", "Explanation size", "share of pixels in the explanation"),
+        ("p_junk", "Model's probability of junk", "P(junk)"),
+    ]
+
+    for ax, (measure_name, title, ylabel) in zip(axes, panels):
+        ends = {}  # label -> (last x, last mean), for the direct labels
+        for is_junk, label, color in ((False, "real", REAL_COLOR), (True, "junk", JUNK_COLOR)):
+            rows = summary[summary["is_junk"] == is_junk]
+            if rows.empty:
+                continue
+            x = rows["idx"]
+            mean = rows[f"{measure_name}_mean"]
+            stdev = rows[f"{measure_name}_stdev"].fillna(0)
+
+            ax.fill_between(x, (mean - stdev).clip(lower=0), mean + stdev,
+                            color=color, alpha=0.12, linewidth=0)
+            ax.plot(x, mean, color=color, linewidth=2, marker="o", markersize=6,
+                    markeredgecolor="white", markeredgewidth=1.5,
+                    label=f"{label} (n={int(rows['images'].iloc[-1])})")
+            ends[label] = (x.iloc[-1], mean.iloc[-1])
+
+        ax.set_ylim(bottom=0)
+
+        # direct labels at the last checkpoint, in text ink; pushed apart
+        # vertically when the two lines end close together
+        nudge = {"real": 0, "junk": 0}
+        if len(ends) == 2:
+            low, high = ax.get_ylim()
+            if abs(ends["junk"][1] - ends["real"][1]) < 0.05 * (high - low):
+                junk_higher = ends["junk"][1] >= ends["real"][1]
+                nudge = {"junk": 6 if junk_higher else -6, "real": -6 if junk_higher else 6}
+        for label, (x_end, y_end) in ends.items():
+            ax.annotate(label, (x_end, y_end), xytext=(6, nudge[label]),
+                        textcoords="offset points", va="center",
+                        fontsize=9, color=TEXT_PRIMARY)
+
+        ax.set_title(title, loc="left", fontsize=11, color=TEXT_PRIMARY)
+        ax.set_xlabel("checkpoint (epoch; 0 = pretrained)")
+        ax.set_ylabel(ylabel)
+        ax.set_xticks(sorted(summary["idx"].unique()))
+        _style_axes(ax)
+
+    axes[0].legend(frameon=False, fontsize=9, labelcolor=TEXT_SECONDARY)
+    fig.text(0.01, 0.01, "Lines: mean over images. Bands: ±1 standard deviation.",
+             fontsize=8, color=TEXT_SECONDARY)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
 def visualize(results_dir, out_dir):
     os.makedirs(out_dir, exist_ok=True)
 
@@ -342,6 +439,11 @@ def visualize_results_folder(per_class, per_image, out_dir):
         overall = overall_by_epoch(per_image)
         overall.to_csv(os.path.join(out_dir, "overall_by_checkpoint.csv"), index=False)
         _overall_plots(overall, out_dir)
+        save_junk_vs_real(
+            per_image,
+            out_path=os.path.join(out_dir, "junk_vs_real_by_checkpoint.png"),
+            csv_path=os.path.join(out_dir, "junk_vs_real_by_checkpoint.csv"),
+        )
 
     _per_class_plots(per_class, out_dir)
 

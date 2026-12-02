@@ -167,6 +167,7 @@ runs/<model>/
 - `python3 -m src.analysis.visualize` reads every results folder under `runs/` (`--results-dir`) and writes plots to `visualizations/` (`--out-dir`):
   - `collated_per_class.csv` and `collated_per_image.csv`: every row from every results folder, with the model, pretrain, run and results folder names, plus its `measure.json` settings, as columns.
   - `<model>/<pretrain>/<run>/<results>/`: one set of plots per results folder, so runs with different settings aren't pooled. It includes `overall_by_checkpoint.csv` (mean and stdev of explanation size, and accuracy, per checkpoint) and plots of explanation size and accuracy per class. Class 100 is labelled `junk`, and the final checkpoint is green.
+  - `junk_vs_real_by_checkpoint.png` and `.csv`, in the same folder: for junk and for real images separately, the mean explanation size and the model's mean probability of junk at each checkpoint, with ±1 standard deviation bands. The CSV also has the number of images, the share predicted as junk, and accuracy.
 - `src/analysis/sample.py` takes the checkpoint to explain with `--checkpoint`.
 
 ### Results files
