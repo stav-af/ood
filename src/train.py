@@ -132,7 +132,7 @@ def pretrain(cfg: Config):
 
 
 def train(cfg: Config):
-    cfg = for_phase(cfg, "train")  # fine-tune lr, wd and smoothing
+    cfg = for_phase(cfg, "train")  # train lr, wd and smoothing
     seed_everything(get_seed(cfg, "train"))
 
     # fail before loading any data if there is no pretrained model

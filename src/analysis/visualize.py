@@ -275,9 +275,9 @@ def save_per_class_bar_by_selected_idx(df, out_path, selected_idxs=None):
         return
 
     if selected_idxs is None:
-        # the first and last fine-tuned checkpoints (0 is the pretrained model)
-        fine_tuned = [i for i in available_idxs if i > 0] or available_idxs
-        selected_idxs = tuple(dict.fromkeys((fine_tuned[0], fine_tuned[-1])))
+        # the first and last trained checkpoints (0 is the pretrained model)
+        trained = [i for i in available_idxs if i > 0] or available_idxs
+        selected_idxs = tuple(dict.fromkeys((trained[0], trained[-1])))
     last_idx = available_idxs[-1]
 
     print("Available per-class idx:", available_idxs)
@@ -503,7 +503,7 @@ def _per_class_plots(per_class, out_dir):
 
     save_per_class_bar_by_selected_idx(
         per_class,
-        # the first and last fine-tuned checkpoints
+        # the first and last trained checkpoints
         out_path=os.path.join(out_dir, "per_class_explanation_size_first_last.png"),
     )
 

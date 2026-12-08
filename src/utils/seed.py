@@ -8,7 +8,7 @@ from src.config import Config
 
 # data: which images are mixed, measured and sampled
 # pretrain: pretraining's initialisation, shuffling, augmentation, dropout
-# train: the same for fine-tuning
+# train: the same for train runs (after pretraining)
 # rex: ReX's explanation search
 DEFAULT_SEEDS = {"data": 0, "pretrain": 42, "train": 42, "rex": 0}
 

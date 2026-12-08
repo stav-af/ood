@@ -23,8 +23,8 @@ from src.utils.seed import DEFAULT_SEEDS, get_seed
 torch.multiprocessing.set_sharing_strategy('file_system')
 
 TASKS = {
-    "pretrain": "train on the base dataset only",
-    "train": "fine-tune on the base + OOD mix (or the base alone with --junk none)",
+    "pretrain": "pretrain on the base dataset only (no junk)",
+    "train": "train on the base + OOD mix, from the pretrain run (or the base alone with --junk none)",
     "measure": "measure ReX explanation sizes for the saved checkpoints",
     "all": "run pretrain, train and measure in order",
 }
@@ -62,7 +62,7 @@ def _config_flags():
     data.add_argument("--dataset", choices=list(DATASETS), help="base dataset (default: cifar100)")
     data.add_argument("--junk", choices=list(JUNK),
                       help="where the junk images come from; none: the control arm, "
-                           "fine-tuned on the base dataset only (default: the dataset's preset)")
+                           "trained on the base dataset only (default: the dataset's preset)")
     data.add_argument("--junk-measure", choices=list(JUNK),
                       help="junk mixed into the images measure explains (default: the run's own "
                            "--junk); e.g. --junk none --junk-measure fashion measures the control "
@@ -82,9 +82,9 @@ def _config_flags():
     training = flags.add_argument_group("training")
     training.add_argument("--model", help="timm model name")
     training.add_argument("--pretrain-epochs", type=positive_int)
-    training.add_argument("--epochs", type=positive_int, help="fine-tune epochs")
+    training.add_argument("--epochs", type=positive_int, help="train epochs (after pretraining)")
     training.add_argument("--save-every", type=positive_int,
-                          help="save a checkpoint every N fine-tune epochs")
+                          help="save a checkpoint every N train epochs")
     training.add_argument("--lr", type=float, help="learning rate, for both pretrain and train")
     training.add_argument("--wd", type=float, help="weight decay, for both pretrain and train")
     training.add_argument("--train-label-smoothing", type=fraction,
@@ -116,7 +116,7 @@ def _config_flags():
     seeds.add_argument("--pretrain-seed", type=seed_value,
                        help="pretraining's init, shuffling, augmentation, dropout (default: 42)")
     seeds.add_argument("--train-seed", type=seed_value,
-                       help="the same for fine-tuning (default: 42)")
+                       help="the same for the train run (default: 42)")
     seeds.add_argument("--rex-seed", type=seed_value,
                        help="ReX's explanation search (default: 0)")
 
@@ -149,14 +149,14 @@ def _config_flags():
                            help="torch: training steps to record (default: 20); measure records at most 3 images")
 
     runs = flags.add_argument_group(
-        "runs", "where outputs go: <runs-dir>/<dataset>/<model>/<pretrain run>/<fine-tune run>/"
+        "runs", "where outputs go: <runs-dir>/<dataset>/<model>/<pretrain run>/<train run>/"
     )
     runs.add_argument("--runs-dir", help="root folder for runs (default: runs)")
     runs.add_argument("--init-from",
                       help="pretrain run folder that pretrain writes and train starts from "
                            "(default: <runs-dir>/<dataset>/<model>/pretrain-e<pretrain epochs>-s<pretrain seed>)")
     runs.add_argument("--run-name",
-                      help="fine-tune run inside the pretrain run, written by train and read by "
+                      help="train run inside the pretrain run, written by train and read by "
                            "measure (default: built from the junk source, fraction and seeds, e.g. imagenet0.2-d0-t42)")
     runs.add_argument("--overwrite", action="store_true", default=None,
                       help="replace a run that has different settings, or rerun a finished one")
@@ -199,7 +199,7 @@ def print_dry_run(cfg: Config, task):
               f"gradient scaling {'on' if scaling else 'off'}, lr {phase_cfg.lr}, "
               f"wd {phase_cfg.wd}, label smoothing {phase_cfg.train_label_smoothing}")
     print(f"pretrain run: {pretrain_run_dir(cfg)}")
-    print(f"fine-tune run: {run_dir(cfg)}")
+    print(f"train run: {run_dir(cfg)}")
     print(f"results: {results_dir(cfg, run_dir(cfg))}")
 
 
@@ -232,7 +232,7 @@ def main(cfg: Config, task):
             latest_checkpoint(pretrained)  # fail now if there is nothing to start from
             run = run_dir(cfg)
             if start_run(run, cfg, "train", final_epoch=cfg.epochs, init_from=pretrained):
-                print(f"Reusing the finished fine-tune run {run}")
+                print(f"Reusing the finished train run {run}")
             else:
                 train(cfg)
         case "measure":

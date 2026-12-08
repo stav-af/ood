@@ -25,7 +25,7 @@ Parquet support is **WIP**
 | Task | What it does |
 | --- | --- |
 | `pretrain` | Train on the base dataset only |
-| `train` | Fine-tune the pretrained model on the base + OOD mix (run `pretrain` first) |
+| `train` | Train the pretrained model on the base + OOD mix (run `pretrain` first) |
 | `measure` | Measure ReX explanation sizes for the saved checkpoints |
 | `all` | Run `pretrain`, `train` and `measure` in order |
 
@@ -33,7 +33,7 @@ Flags go after the task name:
 
 `python3 main.py train --lr 1e-3 --epochs 10`
 
-To check the settings without running anything, add `--dry-run`. It prints the resolved config and the pretrain and fine-tune run folders:
+To check the settings without running anything, add `--dry-run`. It prints the resolved config and the pretrain and train run folders:
 
 `python3 main.py train --lr 1e-3 --dry-run`
 
@@ -46,7 +46,7 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--dataset` | `cifar100` | Base dataset, from the `DATASETS` registry in `src/data.py`: `cifar100` or `mnist` |
-| `--junk` | the dataset's preset (`imagenet` for CIFAR-100) | Where the junk images come from, from the `JUNK` registry: `imagenet` (CIFAR-100 only), `fashion` (MNIST only) or `none` (the control arm: fine-tune on the base dataset only; see [The control arm](#the-control-arm-no-junk)) |
+| `--junk` | the dataset's preset (`imagenet` for CIFAR-100) | Where the junk images come from, from the `JUNK` registry: `imagenet` (CIFAR-100 only), `fashion` (MNIST only) or `none` (the control arm: train on the base dataset only; see [The control arm](#the-control-arm-no-junk)) |
 | `--junk-measure` | the run's own `--junk` | The junk mixed into the images `measure` explains, from the same registry. Changes only `measure`, and adds e.g. `-fashion0.2` to the results folder name |
 | `--norm-mean`, `--norm-std` | the dataset's | Normalisation, one value per channel, e.g. `--norm-mean 0.1307 --norm-std 0.3081` for one-channel data |
 | `--data-root` | `./data` | Folder holding the `cifar` subfolder |
@@ -61,14 +61,14 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | --- | --- | --- |
 | `--model` | the dataset's preset (`vit_base_patch16_224` for CIFAR-100) | A name from the `MODELS` registry in `src/models.py` (`mnist_mlp`), or any timm model name |
 | `--pretrain-epochs` | `12` | Pretraining epochs |
-| `--epochs` | `60` | Fine-tuning epochs |
-| `--save-every` | `1` | Save a checkpoint every N fine-tuning epochs |
+| `--epochs` | `60` | Train epochs (after pretraining) |
+| `--save-every` | `1` | Save a checkpoint every N train epochs |
 | `--lr` | `3e-4` | Learning rate, for both pretrain and train |
 | `--wd` | `0.05` | Weight decay, for both pretrain and train |
 | `--train-label-smoothing` | `0.1` | Label smoothing for the training loss, for both pretrain and train |
 | `--val-label-smoothing` | `0.01` | Label smoothing for the validation loss |
 
-`--lr`, `--wd` and `--train-label-smoothing` each have `.pretrain` and `.train` versions that override them for one phase, for example `--lr.train 1e-3`. A fine-tune setting doesn't change which pretrain run is used.
+`--lr`, `--wd` and `--train-label-smoothing` each have `.pretrain` and `.train` versions that override them for one phase, for example `--lr.train 1e-3`. A train setting doesn't change which pretrain run is used.
 
 ### Precision
 
@@ -78,7 +78,7 @@ These set the number format for training and validation. They don't affect `meas
 | --- | --- | --- |
 | `--precision` | `auto` | `auto`, `fp32`, `bf16` or `fp16`, for both `pretrain` and `train` |
 | `--precision.pretrain` | same as `--precision` | Overrides `--precision` for pretraining |
-| `--precision.train` | same as `--precision` | Overrides `--precision` for fine-tuning |
+| `--precision.train` | same as `--precision` | Overrides `--precision` for the train run |
 | `--gradient-scaling` / `--no-gradient-scaling` | on only for `fp16` | Forces gradient scaling on or off in both phases |
 
 `auto` means `fp16` on a CUDA GPU and `fp32` otherwise. Turning scaling off with `fp16` risks small gradients becoming zero.
@@ -111,10 +111,10 @@ Profiling doesn't change results. See [Profiling](#profiling-1) below.
 | `--seed` | not set | Sets all four seeds below |
 | `--data-seed` | `0` | Which images are mixed and measured |
 | `--pretrain-seed` | `42` | Pretraining's initialisation, shuffling, augmentation and dropout |
-| `--train-seed` | `42` | The same for fine-tuning |
+| `--train-seed` | `42` | The same for the train run |
 | `--rex-seed` | `0` | ReX's explanation search |
 
-A specific flag wins over `--seed`. For example, to repeat fine-tuning with a new seed from the same pretrained model, the same images and the same ReX seed:
+A specific flag wins over `--seed`. For example, to repeat the train run with a new seed from the same pretrained model, the same images and the same ReX seed:
 
 `python3 main.py all --train-seed 1`
 
@@ -141,10 +141,10 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | --- | --- | --- |
 | `--runs-dir` | `runs` | Root folder for all runs |
 | `--init-from` | `<runs-dir>/<dataset>/<model>/pretrain-e<pretrain epochs>-s<pretrain seed>` | The pretrain run folder that `pretrain` writes and `train` starts from |
-| `--run-name` | built from the junk source, fraction and seeds, e.g. `imagenet0.2-d0-t42` | The fine-tune run, inside the pretrain run, that `train` writes and `measure` reads |
+| `--run-name` | built from the junk source, fraction and seeds, e.g. `imagenet0.2-d0-t42` | The train run, inside the pretrain run, that `train` writes and `measure` reads |
 | `--overwrite` | off | Replace a run that has different settings, or rerun a finished one. With `measure`, replace the results folder and measure every checkpoint again |
 
-Default fine-tune names start with the junk source and fraction (`imagenet0.2`), or `none` for the control arm. `s` is used when the data and train seeds are equal (`--seed 7` gives `imagenet0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
+Default train run names start with the junk source and fraction (`imagenet0.2`), or `none` for the control arm. `s` is used when the data and train seeds are equal (`--seed 7` gives `imagenet0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
 
 ### Datasets and junk
 
@@ -178,7 +178,7 @@ If a dataset's folder is missing, the run stops with an error naming the folder.
 
 ## Outputs
 
-Runs are grouped by dataset and model. Each pretrain run has its own folder, and each fine-tune run sits inside the pretrain run it started from:
+Runs are grouped by dataset and model. Each pretrain run has its own folder, and each train run sits inside the pretrain run it started from:
 
 ```text
 runs/<dataset>/<model>/
@@ -186,7 +186,7 @@ runs/<dataset>/<model>/
     config.json
     history.jsonl
     checkpoints/epoch_012.pth
-    imagenet0.2-d0-t42/                 fine-tune run started from it
+    imagenet0.2-d0-t42/                 train run started from it
       config.json
       history.jsonl
       checkpoints/epoch_000.pth     copy of the pretrain checkpoint it started from
@@ -197,14 +197,14 @@ runs/<dataset>/<model>/
           per_class_epoch_000.csv ...   one per measured checkpoint, one row per class
           per_image_epoch_000.csv ...   one per measured checkpoint, one row per image
         n100-t0.3-r0/               the same checkpoints, another threshold
-    imagenet0.5-d0-t42/                 another fine-tune of the same pretrain
+    imagenet0.5-d0-t42/                 another train run from the same pretrain
     none-d0-t42/                        the control arm (--junk none)
       results/n100-t0.5-r0-imagenet0.2/   measured on the imagenet0.2 mix (--junk-measure)
   pretrain-e30-s42/
-    imagenet0.2-d0-t42/                 same fine-tune settings, different pretrain
+    imagenet0.2-d0-t42/                 same train settings, different pretrain
 ```
 
-- `config.json` is written when the run starts. `settings` holds what changes the trained model: model, image size, normalisation, batch size, epochs, lr, weight decay, label smoothing, precision (resolved, so `auto` is stored as `fp16` or `fp32`), seeds, and for a fine-tune the junk fraction and junk label. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every`. A fine-tune also stores `init_from` and a copy of its pretrain run's `config.json`.
+- `config.json` is written when the run starts. `settings` holds what changes the trained model: model, image size, normalisation, batch size, epochs, lr, weight decay, label smoothing, precision (resolved, so `auto` is stored as `fp16` or `fp32`), seeds, and for a train run the junk fraction and junk label. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every`. A train run also stores `init_from` and a copy of its pretrain run's `config.json`.
 - `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
 - The last epoch is always saved. `--save-every` adds checkpoints in between. A pretrain run saves only its last epoch.
 - `measure` measures every checkpoint in `checkpoints/`, including 0, and writes two files per checkpoint into the results folder (see [Results files](#results-files)). Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
@@ -258,7 +258,7 @@ Before `pretrain` or `train` starts, it compares its `settings` with the run fol
 | Different settings | Stops and lists the differences. Use `--run-name` or `--init-from` for a new run, or `--overwrite` |
 | Any, with `--overwrite` | Its checkpoints, results and `config.json` are deleted and it starts again |
 
-`--overwrite` refuses to replace a pretrain run that has fine-tune runs inside it, since their checkpoint 0 came from it. Delete those first.
+`--overwrite` refuses to replace a pretrain run that has train runs inside it, since their checkpoint 0 came from it. Delete those first.
 
 `measure` stops if the run was trained with different settings from the ones given, except precision, so a GPU run can be measured on the CPU.
 
@@ -279,7 +279,7 @@ A field declared without `setting(...)` stops the program at start-up, so a new 
 
 ## Running experiments
 
-Pretraining is the expensive part, so train each pretrain once and start as many fine-tunes from it as you need. Add `--dry-run` to any command to see which folders it will use before running it.
+Pretraining is the expensive part, so train each pretrain once and start as many train runs from it as you need. Add `--dry-run` to any command to see which folders it will use before running it.
 
 ### One full run
 
@@ -295,9 +295,9 @@ python3 main.py all --dataset mnist
 
 This creates `runs/cifar100/vit_base_patch16_224/pretrain-e12-s42/`, then `runs/cifar100/vit_base_patch16_224/pretrain-e12-s42/imagenet0.2-d0-t42/` inside it, and measures every saved checkpoint. Running the same command again retrains nothing: both runs are finished, so only `measure` runs again.
 
-### Several fine-tunes from one pretrain
+### Several train runs from one pretrain
 
-Change only fine-tune settings and the same pretrain run is reused. Each fine-tune gets its own folder inside it:
+Change only train settings and the same pretrain run is reused. Each train run gets its own folder inside it:
 
 ```bash
 python3 main.py all --junk-fraction 0.5   # → pretrain-e12-s42/imagenet0.5-d0-t42/
@@ -305,11 +305,11 @@ python3 main.py all --train-seed 1        # → pretrain-e12-s42/imagenet0.2-d0-
 python3 main.py all --train-seed 2        # → pretrain-e12-s42/imagenet0.2-d0-t2/
 ```
 
-Fine-tune settings are `--junk-fraction`, `--epochs`, `--train-seed`, `--data-seed`, `--precision.train`, and the `.train` versions of `--lr`, `--wd` and `--train-label-smoothing`. `--lr` without `.train` changes both phases, so it needs a new pretrain.
+Train settings are `--junk-fraction`, `--epochs`, `--train-seed`, `--data-seed`, `--precision.train`, and the `.train` versions of `--lr`, `--wd` and `--train-label-smoothing`. `--lr` without `.train` changes both phases, so it needs a new pretrain.
 
 ### The control arm (no junk)
 
-`--junk none` fine-tunes on the base dataset alone, from the same pretrain run as the junk runs. It answers what fine-tuning does without junk:
+`--junk none` trains on the base dataset alone, from the same pretrain run as the junk runs. It answers what training does without junk:
 
 ```bash
 python3 main.py all --dataset mnist                                # → pretrain-e3-s42/fashion0.2-d0-t42/
@@ -325,7 +325,7 @@ python3 main.py all --dataset mnist --junk none --junk-measure fashion
 
 ### A different pretrain
 
-Change a pretrain setting and a new pretrain run is made, with its own fine-tunes inside it:
+Change a pretrain setting and a new pretrain run is made, with its own train runs inside it:
 
 ```bash
 python3 main.py all --pretrain-epochs 30   # → pretrain-e30-s42/imagenet0.2-d0-t42/
@@ -338,9 +338,9 @@ Pretrain settings that aren't in the folder name, such as `--lr.pretrain` or `--
 python3 main.py all --lr.pretrain 1e-3 --init-from runs/cifar100/vit_base_patch16_224/pretrain-e12-lr1e-3
 ```
 
-### A fine-tune setting that isn't in the name
+### A train setting that isn't in the name
 
-The default fine-tune name only includes the junk fraction and seeds. To try, say, another fine-tune learning rate next to the existing run, name it:
+The default train run name only includes the junk fraction and seeds. To try, say, another train learning rate next to the existing run, name it:
 
 ```bash
 python3 main.py all --lr.train 1e-3 --run-name imagenet0.2-lr1e-3
@@ -356,7 +356,7 @@ Without `--run-name`, it stops and lists the difference, so the existing run is 
 python3 main.py train --init-from /shared/runs/cifar100/vit_base_patch16_224/pretrain-e12-s42
 ```
 
-The fine-tune is written inside that folder, so you need write access there.
+The train run is written inside that folder, so you need write access there.
 
 ### Measuring again
 
@@ -370,15 +370,15 @@ If a flag is missing or different, it stops and lists the difference instead of 
 
 ### Finding out what a run is
 
-- The folder path gives the model, pretrain run and fine-tune run.
-- `config.json` has every setting that affects the trained model, plus the pretrain run's settings for a fine-tune.
+- The folder path gives the model, pretrain run and train run.
+- `config.json` has every setting that affects the trained model, plus the pretrain run's settings for a train run.
 - `history.jsonl` lists every command run on that folder, with the git commit, so you can see which code produced it.
 - To compare runs, read the `config.json` files under `runs/`. Every results file is in a run folder whose `config.json` describes it.
 
 ### Starting again
 
-- `--overwrite` replaces a fine-tune run, or a pretrain run with no fine-tunes inside it.
-- To redo a pretrain that has fine-tunes, delete its folder (`rm -r runs/<dataset>/<model>/pretrain-e12-s42`). This deletes its fine-tunes too.
+- `--overwrite` replaces a train run, or a pretrain run with no train runs inside it.
+- To redo a pretrain that has train runs, delete its folder (`rm -r runs/<dataset>/<model>/pretrain-e12-s42`). This deletes its train runs too.
 
 ## Profiling
 

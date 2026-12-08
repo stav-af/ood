@@ -418,7 +418,7 @@ def _mix(cfg: Config, base, junk):
 
 
 def get_train_mix(cfg: Config):
-    """(train, validation) loaders for fine-tuning: the base dataset with --junk mixed in."""
+    """(train, validation) loaders for train runs: the base dataset with --junk mixed in."""
     base_train, base_test, junk_train, junk_test = _junk_sets(cfg, cfg.junk)
     return _mix(cfg, base_train, junk_train), _mix(cfg, base_test, junk_test)
 
