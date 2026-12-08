@@ -301,7 +301,7 @@ DATASETS = {
         spec=DatasetSpec(num_classes=10, channels=1, image_size=28,
                          mean=(0.0,), std=(1.0,), crop_padding=2, flip=False),
         build=build_mnist,
-        preset={"junk": "fashion", "model": "mnist_mlp", "pretrain_epochs": 3, "epochs": 10},
+        preset={"junk": "fashion", "model": "mnist_mlp", "pretrain_epochs": 3, "train_epochs": 10},
     ),
 }
 

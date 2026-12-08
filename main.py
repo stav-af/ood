@@ -82,7 +82,7 @@ def _config_flags():
     training = flags.add_argument_group("training")
     training.add_argument("--model", help="timm model name")
     training.add_argument("--pretrain-epochs", type=positive_int)
-    training.add_argument("--epochs", type=positive_int, help="train epochs (after pretraining)")
+    training.add_argument("--train-epochs", type=positive_int, help="train epochs (after pretraining)")
     training.add_argument("--save-every", type=positive_int,
                           help="save a checkpoint every N train epochs")
     training.add_argument("--lr", type=float, help="learning rate, for both pretrain and train")
@@ -231,7 +231,7 @@ def main(cfg: Config, task):
             pretrained = pretrain_run_dir(cfg)
             latest_checkpoint(pretrained)  # fail now if there is nothing to start from
             run = run_dir(cfg)
-            if start_run(run, cfg, "train", final_epoch=cfg.epochs, init_from=pretrained):
+            if start_run(run, cfg, "train", final_epoch=cfg.train_epochs, init_from=pretrained):
                 print(f"Reusing the finished train run {run}")
             else:
                 train(cfg)

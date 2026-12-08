@@ -31,7 +31,7 @@ Parquet support is **WIP**
 
 Flags go after the task name:
 
-`python3 main.py train --lr 1e-3 --epochs 10`
+`python3 main.py train --lr 1e-3 --train-epochs 10`
 
 To check the settings without running anything, add `--dry-run`. It prints the resolved config and the pretrain and train run folders:
 
@@ -61,7 +61,7 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | --- | --- | --- |
 | `--model` | the dataset's preset (`vit_base_patch16_224` for CIFAR-100) | A name from the `MODELS` registry in `src/models.py` (`mnist_mlp`), or any timm model name |
 | `--pretrain-epochs` | `12` | Pretraining epochs |
-| `--epochs` | `60` | Train epochs (after pretraining) |
+| `--train-epochs` | `60` | Train epochs (after pretraining) |
 | `--save-every` | `1` | Save a checkpoint every N train epochs |
 | `--lr` | `3e-4` | Learning rate, for both pretrain and train |
 | `--wd` | `0.05` | Weight decay, for both pretrain and train |
@@ -164,7 +164,7 @@ A dataset can also have a **preset**: defaults used whenever that dataset is cho
 | Dataset | Spec | Preset |
 | --- | --- | --- |
 | `cifar100` | 100 classes (junk = 100), 3 × 224 × 224, ImageNet normalisation, random crop (padding 8) and flips | none (the `Config` defaults) |
-| `mnist` | 10 classes (junk = 10), 1 × 28 × 28, **unnormalised**, random crop (padding 2), no flips | `--junk fashion --model mnist_mlp --pretrain-epochs 3 --epochs 10` |
+| `mnist` | 10 classes (junk = 10), 1 × 28 × 28, **unnormalised**, random crop (padding 2), no flips | `--junk fashion --model mnist_mlp --pretrain-epochs 3 --train-epochs 10` |
 
 MNIST is unnormalised so that ReX's mask value `0` is black: hiding a pixel erases ink. `--norm-mean 0.1307 --norm-std 0.3081` normalises it instead (as on the `mnist_michaela` branch), and `--rex-mask-value -0.4242` then keeps hidden pixels black.
 
@@ -204,7 +204,7 @@ runs/<dataset>/<model>/
     imagenet0.2-d0-t42/                 same train settings, different pretrain
 ```
 
-- `config.json` is written when the run starts. `settings` holds what changes the trained model: model, image size, normalisation, batch size, epochs, lr, weight decay, label smoothing, precision (resolved, so `auto` is stored as `fp16` or `fp32`), seeds, and for a train run the junk fraction and junk label. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every`. A train run also stores `init_from` and a copy of its pretrain run's `config.json`.
+- `config.json` is written when the run starts. `settings` holds what changes the trained model: model, image size, normalisation, batch size, pretrain and train epochs, lr, weight decay, label smoothing, precision (resolved, so `auto` is stored as `fp16` or `fp32`), seeds, and for a train run the junk fraction and junk label. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every`. A train run also stores `init_from` and a copy of its pretrain run's `config.json`.
 - `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
 - The last epoch is always saved. `--save-every` adds checkpoints in between. A pretrain run saves only its last epoch.
 - `measure` measures every checkpoint in `checkpoints/`, including 0, and writes two files per checkpoint into the results folder (see [Results files](#results-files)). Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
@@ -305,7 +305,7 @@ python3 main.py all --train-seed 1        # → pretrain-e12-s42/imagenet0.2-d0-
 python3 main.py all --train-seed 2        # → pretrain-e12-s42/imagenet0.2-d0-t2/
 ```
 
-Train settings are `--junk-fraction`, `--epochs`, `--train-seed`, `--data-seed`, `--precision.train`, and the `.train` versions of `--lr`, `--wd` and `--train-label-smoothing`. `--lr` without `.train` changes both phases, so it needs a new pretrain.
+Train settings are `--junk-fraction`, `--train-epochs`, `--train-seed`, `--data-seed`, `--precision.train`, and the `.train` versions of `--lr`, `--wd` and `--train-label-smoothing`. `--lr` without `.train` changes both phases, so it needs a new pretrain.
 
 ### The control arm (no junk)
 

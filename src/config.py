@@ -47,7 +47,7 @@ class Config:
     pretrain_epochs: int = setting(12, phase=PRETRAIN)
 
     # training
-    epochs: int = setting(60, phase=TRAIN)
+    train_epochs: int = setting(60, phase=TRAIN)
     save_every: int = setting(1, recorded=TRAIN)
     lr: float = setting(3e-4, phase=FULL_TRAIN)
     wd: float = setting(0.05, phase=FULL_TRAIN)

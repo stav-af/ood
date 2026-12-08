@@ -42,7 +42,7 @@ def evaluate(cfg: Config, model, test_loader, *, device, precision, criterion=No
 
 def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, epochs=None, save_every=1, *, phase, run=None):
     if epochs is None:
-        epochs = cfg.epochs
+        epochs = cfg.train_epochs
 
     print("Launching training")
 
