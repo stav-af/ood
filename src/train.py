@@ -121,8 +121,8 @@ def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, mode
 
 
 def pretrain(cfg: Config):
-    cfg = for_phase(cfg, "pretrain")  # pretrain lr, wd, smoothing and seed
-    seed_everything(get_seed(cfg, "train"))
+    cfg = for_phase(cfg, "pretrain")  # pretrain lr, wd and smoothing
+    seed_everything(get_seed(cfg, "pretrain"))
 
     base_train, base_test = get_base(cfg)
 
