@@ -1,5 +1,5 @@
 
-import timm
+from src.models import build_model
 import torch
 
 from src.config import Config
@@ -11,8 +11,8 @@ def load_model(cfg: Config, checkpoint):
 
     print(f"Loading {cfg.model} from {checkpoint}")
 
-    # pretrained=False: every weight is replaced by the checkpoint below
-    model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
+    # an untrained model (no downloaded weights): the checkpoint below replaces every weight
+    model = build_model(cfg)
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
     
     model.load_state_dict(state)

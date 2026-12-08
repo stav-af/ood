@@ -3,7 +3,7 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader
 
-import timm
+from src.models import build_model
 from tqdm import tqdm
 
 from src.data import get_base, get_mixed_dataset
@@ -98,7 +98,7 @@ def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, mode
 
     if model is None:
         print(f"Loading {cfg.model} architecture")
-        model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
+        model = build_model(cfg)
         
         print(f"Sending model to {device}")
         model.to(device)

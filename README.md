@@ -45,8 +45,9 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--dataset` | `cifar100` | Base dataset, from the `DATASETS` registry in `src/data.py` |
-| `--junk` | `imagenet` | Where the junk images come from, from the `JUNK` registry. `imagenet` only works with `cifar100` |
+| `--dataset` | `cifar100` | Base dataset, from the `DATASETS` registry in `src/data.py`: `cifar100` or `mnist` |
+| `--junk` | the dataset's preset (`imagenet` for CIFAR-100) | Where the junk images come from, from the `JUNK` registry: `imagenet` (CIFAR-100 only) or `fashion` (MNIST only) |
+| `--norm-mean`, `--norm-std` | the dataset's | Normalisation, one value per channel, e.g. `--norm-mean 0.1307 --norm-std 0.3081` for one-channel data |
 | `--data-root` | `./data` | Folder holding the `cifar` subfolder |
 | `--imagenet-root` | `./data/imagenet` | ImageNet folder (not affected by `--data-root`) |
 | `--num-workers` | `8` | DataLoader worker processes |
@@ -57,7 +58,7 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--model` | `vit_base_patch16_224` | timm model name |
+| `--model` | the dataset's preset (`vit_base_patch16_224` for CIFAR-100) | A name from the `MODELS` registry in `src/models.py` (`mnist_mlp`), or any timm model name |
 | `--pretrain-epochs` | `12` | Pretraining epochs |
 | `--epochs` | `60` | Fine-tuning epochs |
 | `--save-every` | `1` | Save a checkpoint every N fine-tuning epochs |
@@ -117,10 +118,11 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | --- | --- | --- |
 | `--n-samples` | `100` | Number of images to measure |
 | `--rex-threshold` | `0.5` | ReX minimum confidence threshold |
+| `--rex-mask-value` | `0` | Value hidden pixels get, in the normalised numbers the model sees. With normalisation, `0` is the mean colour; `-mean/std` is black |
 | `--rex-batch-size` | `128` | ReX batch size. Speed only: results are the same for any batch size |
 | `--results-name` | built from the measure settings, e.g. `n100-t0.5-r0` | Results folder inside the run |
 
-`--rex-seed` is under Seeds. ReX's mask value, the value hidden pixels get, is `rex_mask_value` in `src/config.py`: `0` on the normalised tensor, which is the mean colour. It has no flag yet.
+`--rex-seed` is under Seeds. ReX hides pixels by setting them to `--rex-mask-value` in the numbers the model sees. With normalised data, `0` is the dataset's mean colour. With unnormalised data, `0` is black.
 
 ### Runs
 
@@ -139,12 +141,25 @@ Datasets and junk sources are chosen by name from two registries in `src/data.py
 
 | Registry | Entries | A builder returns |
 | --- | --- | --- |
-| `DATASETS` | `cifar100` | The clean train and test sets, plus a spec: number of classes, channels, image size and normalisation |
-| `JUNK` | `imagenet` | Given the base train and test sets: the base sets to use, and junk train and test sets with every image labelled as junk |
+| `DATASETS` | `cifar100`, `mnist` | The clean train and test sets, plus a spec: number of classes, channels, image size, normalisation and augmentation |
+| `JUNK` | `imagenet`, `fashion` | Given the base train and test sets: the base sets to use, and junk train and test sets with every image labelled as junk |
 
 The dataset decides `num_classes` (its classes plus one junk class), the junk label (the last class, `100` for CIFAR-100), the image size and the normalisation. Those are filled in when the config is built, and `--dry-run` shows them.
 
 A junk builder receives the base sets, so junk can be a second dataset (`imagenet` returns the base sets unchanged) or a rule that moves some base images into the junk class.
+
+A dataset can also have a **preset**: defaults used whenever that dataset is chosen. Flags you pass still win.
+
+| Dataset | Spec | Preset |
+| --- | --- | --- |
+| `cifar100` | 100 classes (junk = 100), 3 × 224 × 224, ImageNet normalisation, random crop (padding 8) and flips | none (the `Config` defaults) |
+| `mnist` | 10 classes (junk = 10), 1 × 28 × 28, **unnormalised**, random crop (padding 2), no flips | `--junk fashion --model mnist_mlp --pretrain-epochs 3 --epochs 10` |
+
+MNIST is unnormalised so that ReX's mask value `0` is black: hiding a pixel erases ink. `--norm-mean 0.1307 --norm-std 0.3081` normalises it instead (as on the `mnist_michaela` branch), and `--rex-mask-value -0.4242` then keeps hidden pixels black.
+
+MNIST and FashionMNIST are read from `<data-root>/mnist` and `<data-root>/fashion_mnist`, and downloaded there if missing.
+
+Models are chosen by name from the `MODELS` registry in `src/models.py` (`mnist_mlp`: Michaela's MLP, flatten → 128 → ReLU → classes). Any other name is built with timm, untrained.
 
 To add a dataset or junk source, write its builder and add one entry to the registry. Nothing else in the pipeline names a dataset.
 
@@ -244,6 +259,12 @@ Pretraining is the expensive part, so train each pretrain once and start as many
 
 ```bash
 python3 main.py all
+```
+
+On MNIST, with FashionMNIST junk and the MLP (runs on a laptop CPU):
+
+```bash
+python3 main.py all --dataset mnist
 ```
 
 This creates `runs/cifar100/vit_base_patch16_224/pretrain-e12-s42/`, then `runs/cifar100/vit_base_patch16_224/pretrain-e12-s42/imagenet0.2-d0-t42/` inside it, and measures every saved checkpoint. Running the same command again retrains nothing: both runs are finished, so only `measure` runs again.

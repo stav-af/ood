@@ -2,7 +2,7 @@ import os
 import argparse
 import random
 import torch
-import timm
+from src.models import build_model
 from torch.utils.data import Subset
 
 from rex_xai.lib import ReX
@@ -166,7 +166,7 @@ if __name__ == "__main__":
     seed_everything(get_seed(cfg, "data"))
 
     print("loading model")
-    model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
+    model = build_model(cfg)
     state = torch.load(args.checkpoint, map_location = "cpu", weights_only=False)
     
     print("sending model to device")

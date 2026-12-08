@@ -4,11 +4,11 @@ import argparse
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import timm
+from src.models import build_model
 
 from pathlib import Path
 from src.config import Config
-from src.data import resolve_config
+from src.data import DATASETS, resolve_config
 
 CIFAR100_LABELS = {
     0: "apple", 1: "aquarium_fish", 2: "baby", 3: "bear", 4: "beaver",
@@ -49,11 +49,24 @@ def clean_frame(df):
     return df
 
 
+def junk_label(dataset):
+    """The junk class of a dataset: the one after its real classes."""
+    return DATASETS[dataset].spec.num_classes
+
+
+def class_names(dataset):
+    names = CIFAR100_LABELS if dataset == "cifar100" else {}  # MNIST: the digit itself
+    return {**names, junk_label(dataset): "junk"}
+
+
 def add_class_labels(df):
     df = df.copy()
-    labels = {**CIFAR100_LABELS, resolve_config(Config()).ood_label: "junk"}
     df["class_idx"] = pd.to_numeric(df["class"], errors="coerce").astype("Int64")
-    df["class_label"] = df["class_idx"].map(labels).fillna(df["class"].astype(str))
+    datasets_ = df["dataset"] if "dataset" in df.columns else ["cifar100"] * len(df)
+    df["class_label"] = [
+        class_names(dataset).get(int(idx), str(idx)) if pd.notna(idx) else str(raw)
+        for dataset, idx, raw in zip(datasets_, df["class_idx"], df["class"])
+    ]
     return df
 
 
@@ -324,8 +337,9 @@ AXIS_COLOR = "#c2c2c2"
 
 def junk_vs_real_by_epoch(per_image):
     """Per checkpoint, for junk and for real images: explanation size and p_junk."""
-    ood_label = resolve_config(Config()).ood_label
-    df = per_image.assign(pred_junk=per_image["pred_class"] == ood_label)
+    df = per_image.assign(
+        pred_junk=per_image["pred_class"] == per_image["dataset"].map(junk_label)
+    )
     return (
         df.groupby(["idx", "is_junk"], as_index=False)
         .agg(
@@ -502,6 +516,6 @@ if __name__ == "__main__":
     cfg = resolve_config(Config())
 
     # UNUSED: builds the model and never uses it (only slows startup)
-    model = timm.create_model(cfg.model, pretrained=False, num_classes=cfg.num_classes)
+    model = build_model(cfg)
 
     visualize(args.results_dir, args.out_dir)

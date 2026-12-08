@@ -62,6 +62,10 @@ def _config_flags():
     data.add_argument("--junk", choices=list(JUNK),
                       help="where the junk images come from (default: imagenet)")
     data.add_argument("--data-root", help="folder holding the cifar subfolder")
+    data.add_argument("--norm-mean", type=float, nargs="+", metavar="MEAN",
+                      help="normalisation mean, one value per channel (default: the dataset's)")
+    data.add_argument("--norm-std", type=float, nargs="+", metavar="STD",
+                      help="normalisation std, one value per channel (default: the dataset's)")
     data.add_argument("--imagenet-root", help="ImageNet folder")
     data.add_argument("--num-workers", type=int, help="DataLoader worker processes")
     data.add_argument("--batch-size", type=positive_int)
@@ -113,6 +117,9 @@ def _config_flags():
     measuring.add_argument("--n-samples", dest="test_size", type=positive_int,
                            help="number of images to measure")
     measuring.add_argument("--rex-threshold", type=fraction)
+    measuring.add_argument("--rex-mask-value", type=float,
+                           help="value hidden pixels get, in the normalised numbers the model "
+                                "sees (default: 0)")
     measuring.add_argument("--rex-batch-size", type=positive_int,
                            help="speed only: doesn't change results")
     measuring.add_argument("--results-name",
@@ -147,9 +154,16 @@ def build_config(args):
         for f in fields(Config)
         if getattr(args, f.name, None) is not None
     }
+    # lists from nargs="+" become tuples, like the Config defaults
+    overrides = {name: tuple(value) if isinstance(value, list) else value
+                 for name, value in overrides.items()}
+    # defaults, then the dataset's preset (e.g. mnist: MLP, FashionMNIST junk),
+    # then the flags given, which always win
+    dataset = overrides.get("dataset", Config().dataset)
+    cfg = replace(Config(), **DATASETS[dataset].preset)
     # fills the settings the dataset decides (classes, junk label, image size,
     # normalisation) and rejects unknown or incompatible dataset/junk names
-    return resolve_config(replace(Config(), **overrides))
+    return resolve_config(replace(cfg, **overrides))
 
 
 def print_dry_run(cfg: Config, task):

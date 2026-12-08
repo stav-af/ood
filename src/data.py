@@ -1,7 +1,7 @@
 import torch
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from torch.utils.data import Dataset, DataLoader, ConcatDataset, Subset
 from torchvision import datasets, transforms
 from collections import defaultdict
@@ -82,10 +82,13 @@ class FilterByClassIdx(Dataset):
 
 
 def _get_transforms(cfg: Config, mean, std):
+    # augmentation comes from the dataset's spec (CIFAR: padding 8 and flips;
+    # MNIST: padding 2, no flips, since a mirrored digit is a different shape)
+    spec = DATASETS[cfg.dataset].spec
     train_tf = transforms.Compose([
         transforms.Resize(cfg.image_size),
-        transforms.RandomCrop(cfg.image_size, padding=8),
-        transforms.RandomHorizontalFlip(),
+        transforms.RandomCrop(cfg.image_size, padding=spec.crop_padding),
+        *([transforms.RandomHorizontalFlip()] if spec.flip else []),
         transforms.ToTensor(),
         transforms.Normalize(mean, std),
     ])
@@ -149,12 +152,16 @@ class DatasetSpec:
     image_size: int
     mean: tuple[float, ...]  # normalisation the data is loaded with
     std: tuple[float, ...]
+    crop_padding: int = 8  # training augmentation: random crop after this much padding
+    flip: bool = True  # training augmentation: random horizontal flips
 
 
 @dataclass(frozen=True)
 class DatasetEntry:
     spec: DatasetSpec
     build: Callable  # (cfg) -> (train_ds, test_ds)
+    # Config defaults for this dataset; flags given on the command line win
+    preset: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -241,6 +248,41 @@ def imagenet_junk(cfg: Config, base_train, base_test, excluded_idxs=IN_CIFAR_CLA
     return base_train, base_test, junk_train, junk_test
 
 
+class Relabel(Dataset):
+    """Every image of base_ds, with the label replaced by label."""
+
+    def __init__(self, base_ds, label):
+        self.base_ds = base_ds
+        self.label = label
+
+    def __len__(self):
+        return len(self.base_ds)
+
+    def __getitem__(self, idx):
+        x, _ = self.base_ds[idx]
+        return x, self.label
+
+
+def build_mnist(cfg: Config):
+    data_root = f"{cfg.data_root}/mnist"
+    print("Loading MNIST")
+    train_tf, test_tf = _get_transforms(cfg, cfg.norm_mean, cfg.norm_std)
+    train_ds = datasets.MNIST(root=data_root, train=True, download=True, transform=train_tf)
+    test_ds = datasets.MNIST(root=data_root, train=False, download=True, transform=test_tf)
+    return train_ds, test_ds
+
+
+def fashion_junk(cfg: Config, base_train, base_test):
+    """Every FashionMNIST image, labelled as junk. The base sets are unchanged."""
+    data_root = f"{cfg.data_root}/fashion_mnist"
+    print("Loading FashionMNIST")
+    # loaded like the base dataset: same size, normalisation and augmentation
+    train_tf, test_tf = _get_transforms(cfg, cfg.norm_mean, cfg.norm_std)
+    junk_train = datasets.FashionMNIST(root=data_root, train=True, download=True, transform=train_tf)
+    junk_test = datasets.FashionMNIST(root=data_root, train=False, download=True, transform=test_tf)
+    return base_train, base_test, Relabel(junk_train, cfg.ood_label), Relabel(junk_test, cfg.ood_label)
+
+
 DATASETS = {
     "cifar100": DatasetEntry(
         # normalised with ImageNet stats, as before (see _get_mean_std)
@@ -248,11 +290,20 @@ DATASETS = {
                          mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
         build=build_cifar100,
     ),
+    "mnist": DatasetEntry(
+        # unnormalised (mean 0, std 1), so ReX's mask value 0 is black: hiding
+        # a pixel erases ink. --norm-mean 0.1307 --norm-std 0.3081 normalises.
+        spec=DatasetSpec(num_classes=10, channels=1, image_size=28,
+                         mean=(0.0,), std=(1.0,), crop_padding=2, flip=False),
+        build=build_mnist,
+        preset={"junk": "fashion", "model": "mnist_mlp", "pretrain_epochs": 3, "epochs": 10},
+    ),
 }
 
 JUNK = {
     # excluded classes are CIFAR-like ImageNet classes, so only for CIFAR-100
     "imagenet": JunkEntry(build=imagenet_junk, datasets=("cifar100",)),
+    "fashion": JunkEntry(build=fashion_junk, datasets=("mnist",)),
 }
 
 
@@ -273,6 +324,11 @@ def resolve_config(cfg: Config):
                          f"not {cfg.dataset!r}")
 
     spec = DATASETS[cfg.dataset].spec
+    for name in ("norm_mean", "norm_std"):
+        value = getattr(cfg, name)
+        if value is not None and len(value) != spec.channels:
+            raise ValueError(f"{name} needs {spec.channels} value(s) for {cfg.dataset} "
+                             f"(one per channel), got {len(value)}")
     defaults = {
         "num_classes": spec.num_classes + 1,
         "ood_label": spec.num_classes,
