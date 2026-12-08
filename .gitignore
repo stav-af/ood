@@ -9,3 +9,7 @@ results/*
 **.pth
 k8s/*
 runs/*
+runs/*
+runs_profiling/*
+measure.svg
+.idea/*
