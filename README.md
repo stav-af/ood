@@ -275,7 +275,7 @@ Every field of `Config` (`src/config.py`) is declared with `setting(default, ...
 | `derived="..."` | Turned into a compared value by code, which the text names | seeds, precision, the `.pretrain`/`.train` overrides |
 | none | Speed or naming only | `rex_workers: int = setting(1)` |
 
-A field declared without `setting(...)` stops the program at start-up, so a new setting can't be left out of the check by accident. A tag holds a tuple: `PRETRAIN = ("pretrain",)` needs its trailing comma, since `("pretrain")` is a string and `"train" in "pretrain"` is true. Then add its flag in `main.py`.
+A field declared without `setting(...)` stops the program at start-up, so a new setting can't be left out of the check by accident. A tag holds a tuple: `PRETRAIN = ("pretrain",)` needs its trailing comma, since `("pretrain")` is a string and `"train" in "pretrain"` is true. Then add its flag in `_config_flags` in `src/cli.py`, with `dest` set to the field's name (argparse derives it from the flag, so `--train-epochs` gives `train_epochs`). A flag whose `dest` isn't a `Config` field also stops the program at start-up, since nothing would ever read it. Give it a value check from the same file (`positive_int`, `fraction`, `positive_float`, …) so a bad value fails at once with a clear message.
 
 ## Running experiments
 
