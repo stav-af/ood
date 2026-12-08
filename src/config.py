@@ -1,5 +1,18 @@
 from dataclasses import dataclass
 
+def setting(default, *, phase=(), recorded=(), derived=None):
+    """Helper function for config fields
+    phase: pretrain, train, measure
+    recorded: saved or not
+    derived: handled in code instead
+    """
+
+    return field(default=default, metadata={"phase":phase, "recorded":recorded, "derived":dervied})
+
+FULL_TRAIN = ("pretrain","train")
+PRETRAIN = ("pretrain")
+TRAIN = ("train")
+MEASURE = ("measure")
 @dataclass(frozen=True)
 class Config:
     # data: names from the registries in src/data.py
