@@ -11,7 +11,7 @@ from pathlib import Path
 
 import torch
 
-from src.config import Config
+from src.config import Config, tagged
 from src.utils.device import get_device
 from src.utils.naming import checkpoint_path
 from src.utils.phase import for_phase
@@ -19,22 +19,19 @@ from src.utils.precision import resolve_precision
 from src.utils.seed import get_seed
 
 
+# Which settings each kind of run compares and records comes from the tags on
+# the Config fields (setting(...) in src/config.py). A fine-tune is a "train" run.
+_TAG_RUN = {"pretrain": "pretrain", "fine-tune": "train"}
+
 # Settings that change what training produces. The guard compares these.
-_SHARED = ("dataset", "model", "num_classes", "image_size", "norm_mean", "norm_std",
-           "batch_size", "lr", "wd", "train_label_smoothing")
-COMPARED = {
-    "pretrain": _SHARED + ("pretrain_epochs",),
-    "fine-tune": _SHARED + ("junk", "ood_label", "ood_mix", "epochs"),
-}
+COMPARED = {kind: tagged("phase", run) for kind, run in _TAG_RUN.items()}
 
 # Recorded in config.json but not compared: they say where or how fast,
-# not what is trained. (num_workers does change which random augmentations
-# each image gets, but the guard ignores it on purpose.)
-RECORDED = {
-    "pretrain": ("data_root", "num_workers", "device", "val_label_smoothing"),
-    "fine-tune": ("data_root", "imagenet_root", "num_workers", "device",
-                  "val_label_smoothing", "save_every"),
-}
+# not what is trained.
+RECORDED = {kind: tagged("recorded", run) for kind, run in _TAG_RUN.items()}
+
+# measure.json's name for a setting, where it differs from the Config field
+_MEASURE_KEYS = {"test_size": "n_samples"}
 
 # measure may run on another device, so it ignores the resolved precision
 NOT_COMPARED_BY_MEASURE = {"precision", "gradient_scaling"}
@@ -112,12 +109,9 @@ def _git(*args):
 
 def measure_settings(cfg: Config):
     """The settings that decide measure's results. The guard compares these."""
-    settings = {
-        "n_samples": cfg.test_size,
-        "rex_threshold": cfg.rex_threshold,
-        "rex_seed": get_seed(cfg, "rex"),
-        "rex_mask_value": cfg.rex_mask_value,
-    }
+    settings = {_MEASURE_KEYS.get(name, name): getattr(cfg, name)
+                for name in tagged("phase", "measure")}
+    settings["rex_seed"] = get_seed(cfg, "rex")
     # only when measured on another junk mix than the run's own (--junk-measure),
     # so results measured on the run's own mix, older ones included, match
     if cfg.measure_junk != cfg.junk:
@@ -158,7 +152,7 @@ def _prepare_results(results, cfg: Config):
             # recorded, not compared: batch size doesn't change results,
             # and a ReX upgrade shouldn't block measuring
             "recorded": {
-                "rex_batch_size": cfg.rex_batch_size,
+                **{name: getattr(cfg, name) for name in tagged("recorded", "measure")},
                 "rex_xai_version": version("rex-xai"),
                 "device": str(get_device(cfg)),
             },
