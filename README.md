@@ -128,6 +128,7 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--n-samples` | `100` | Number of images to measure |
 | `--rex-threshold` | `0.5` | ReX minimum confidence threshold |
 | `--rex-mask-value` | `0` | Value hidden pixels get, in the normalised numbers the model sees. With normalisation, `0` is the mean colour; `-mean/std` is black |
+| `--rex-workers` | `1` | Processes to split the measured images across. Speed only: 1 and 8 workers give byte-identical results. Each worker loads its own copy of the model |
 | `--rex-batch-size` | `128` | ReX batch size. Speed only: results are the same for any batch size |
 | `--results-name` | built from the measure settings, e.g. `n100-t0.5-r0` | Results folder inside the run |
 

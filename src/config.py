@@ -73,6 +73,7 @@ class Config:
     # measure (ReX)
     rex_threshold: float = 0.5
     rex_batch_size: int = 128  # speed only: results are the same for any batch size
+    rex_workers: int = 1  # processes measure splits its images across; speed only
     # value hidden pixels are set to, on the normalised tensor (0 = the mean colour)
     rex_mask_value: float = 0
     results_name: str | None = None  # None: built from the measure settings, e.g. n100-t0.5-r0

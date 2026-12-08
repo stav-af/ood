@@ -47,29 +47,8 @@ def write_csv(rows, path):
     write_atomic(path, write)
 
 
-def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, torch_profile=False):
-    """Measure one checkpoint; write its per-image and per-class CSVs into results_folder.
-
-    --profile timers logs ReX and model time for this checkpoint; with
-    torch_profile and --profile torch, torch.profiler records its first images.
-    """
-    idx = str(epoch)
-    if n_samples is None:
-        n_samples = cfg.test_size
-
-    # if not torch.cuda.is_available():
-    #     raise RuntimeError("CUDA not available")
-
-    if len(data) == 0:
-        raise ValueError("Dataset is empty")
-
-    seed_everything(get_seed(cfg, "rex"))
-
-    device = get_device(cfg)
-    model.eval().to(device)
-
-    loader = stratified_subset(data, n_samples, seed=get_seed(cfg, "data"))
-
+def _make_rex(cfg: Config, model, device):
+    """A ReX explainer for model, set up from cfg. Returns (rex, model_shape)."""
     # the dataset's image shape, e.g. ["N", 3, 224, 224] for CIFAR-100
     model_shape = ["N", *image_shape(cfg)]
     # "RGB" is ReX's only image mode; it masks every channel at a pixel, so it
@@ -79,126 +58,114 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, tor
     rex.args.batch_size = cfg.rex_batch_size
     rex.args.mask_value = cfg.rex_mask_value  # set explicitly, so it's what measure.json records
     rex.args.seed = get_seed(cfg, "rex")
+    return rex, model_shape
 
-    # the measured images, in loader order, as indexes into the test set
-    image_indices = loader.dataset.indices
 
-    results = []
-    image_rows = []
+def _explain_one(cfg: Config, model, rex, model_shape, x, y, device, profiler):
+    """Explain one image x ([C, H, W]) with true label y. Returns its per-image row
+    (without idx and image) plus the seconds spent in ReX and in the confidence pass.
 
-    correct = 0
-    total = 0
+    ReX reseeds its random generators at every search iteration (rex_seed +
+    iteration), so the result doesn't depend on which images came before: the
+    same image gives the same row in one process or spread over --rex-workers.
+    """
+    # x is one image, [C, H, W]; the model and ReX take a batch, [1, C, H, W]
+    x = x.to(device, non_blocking=True)
+    x_batch = x.unsqueeze(0)
 
+    d = Data(
+        # only used if ReX saves or draws the image; the explanation uses d.data
+        input=tensor_to_pil(x, mean=cfg.norm_mean, std=cfg.norm_std),
+        model_shape=model_shape,
+        device=device,
+        mode="RGB",
+        process=False,
+    )
+
+    d.data = x_batch
+    rex.data = d
+
+    image_start = time.perf_counter()
+    search = profiler.region("rex_search")
+    search.__enter__()
+    rex.set_target()
+
+    pred_class = int(rex.data.target.classification)
+    true_class = int(y)
+    is_correct = pred_class == true_class
+
+    rex.calculate_responsibility()
+    rex.generate_explanation_object()
+    rex.extract_sufficient_explanation()
+
+    mask = rex.explanation.sufficiency_mask
+    size = torch.count_nonzero(mask).item() / mask.numel()
+    search.__exit__(None, None, None)
+    rex_seconds = time.perf_counter() - image_start
+
+    # the model's confidence on the full image (eval mode: no randomness,
+    # so this can't change ReX's results)
+    confidence_start = time.perf_counter()
+    with torch.no_grad(), profiler.region("confidence"):
+        probs = torch.softmax(model(x_batch).float(), dim=1)[0]
+    entropy = -(probs * torch.log(probs.clamp_min(1e-12))).sum().item()
+    confidence_seconds = time.perf_counter() - confidence_start
+
+    row = {
+        "true_class": true_class,
+        "pred_class": pred_class,
+        "is_junk": true_class == cfg.ood_label,
+        "correct": is_correct,
+        "size": size,
+        "p_junk": probs[cfg.ood_label].item(),
+        "entropy": entropy,
+    }
+    return row, rex_seconds, confidence_seconds
+
+
+def _progress(image_rows):
+    sizes = [r["size"] for r in image_rows]
+    print("mean:", sum(sizes) / len(sizes))
+    print("stdev:", statistics.stdev(sizes) if len(sizes) > 1 else 0.0)
+    print("accuracy:", sum(r["correct"] for r in image_rows) / len(image_rows))
+
+
+def _write_results(cfg: Config, image_rows, results_folder, epoch, timing):
+    """Write the per-image and per-class CSVs, and the timers record if on.
+
+    image_rows are in measure order and already carry idx and image.
+    timing: dict with rex_s, confidence_s, total_s and workers.
+    """
+    idx = str(epoch)
     run = Path(results_folder).parent.parent
-    profiler = (maybe_torch_profiler(cfg, device, run, f"measure_epoch_{epoch:03d}", measure=True)
-                if torch_profile else maybe_torch_profiler(cfg, device, None, "measure"))
-    rex_seconds = confidence_seconds = 0.0
-    measure_start = time.perf_counter()
-
-    with profiler:
-        for batch_x, batch_y in loader:
-            for x, y in zip(batch_x, batch_y):
-                # x is one image, [C, H, W]; the model and ReX take a batch, [1, C, H, W]
-                x = x.to(device, non_blocking=True)
-                y = y.to(device)
-                x_batch = x.unsqueeze(0)
-
-                d = Data(
-                    # only used if ReX saves or draws the image; the explanation uses d.data
-                    input=tensor_to_pil(x, mean=cfg.norm_mean, std=cfg.norm_std),
-                    model_shape=model_shape,
-                    device=device,
-                    mode="RGB",
-                    process=False,
-                )
-
-                d.data = x_batch
-                rex.data = d
-
-                image_start = time.perf_counter()
-                search = profiler.region("rex_search")
-                search.__enter__()
-                rex.set_target()
-
-                pred_class = int(rex.data.target.classification)
-                true_class = int(y.item())
-                is_correct = pred_class == true_class
-
-                correct += int(is_correct)
-                total += 1
-
-                rex.calculate_responsibility()
-                rex.generate_explanation_object()
-                rex.extract_sufficient_explanation()
-
-                mask = rex.explanation.sufficiency_mask
-                size = torch.count_nonzero(mask).item() / mask.numel()
-                search.__exit__(None, None, None)
-                rex_seconds += time.perf_counter() - image_start
-
-                results.append(
-                    (size, true_class, pred_class, is_correct)
-                )
-
-                # the model's confidence on the full image (eval mode: no randomness,
-                # so this can't change ReX's results)
-                confidence_start = time.perf_counter()
-                with torch.no_grad(), profiler.region("confidence"):
-                    probs = torch.softmax(model(x_batch).float(), dim=1)[0]
-                entropy = -(probs * torch.log(probs.clamp_min(1e-12))).sum().item()
-                confidence_seconds += time.perf_counter() - confidence_start
-                profiler.step()
-
-                image_rows.append({
-                    "idx": idx,
-                    "image": image_indices[total - 1],
-                    "true_class": true_class,
-                    "pred_class": pred_class,
-                    "is_junk": true_class == cfg.ood_label,
-                    "correct": is_correct,
-                    "size": size,
-                    "p_junk": probs[cfg.ood_label].item(),
-                    "entropy": entropy,
-                })
-
-                if total % 10 == 0:
-                    sizes = [r[0] for r in results]
-
-                    print("mean:", sum(sizes) / len(sizes))
-                    print(
-                        "stdev:",
-                        statistics.stdev(sizes)
-                        if len(sizes) > 1
-                        else 0.0,
-                    )
-                    print("accuracy:", correct / total)
-
 
     if cfg.profile == "timers":
+        total = len(image_rows)
         record = {
             "phase": "measure",
             "epoch": epoch,
             "results": Path(results_folder).name,
             "images": total,
-            "rex_s": round(rex_seconds, 3),
-            "confidence_s": round(confidence_seconds, 3),
-            "total_s": round(time.perf_counter() - measure_start, 3),
-            "rex_s_per_image": round(rex_seconds / total, 4) if total else None,
+            "workers": timing["workers"],
+            # with several workers, rex_s adds up every worker's time, so it can
+            # exceed total_s (wall clock)
+            "rex_s": round(timing["rex_s"], 3),
+            "confidence_s": round(timing["confidence_s"], 3),
+            "total_s": round(timing["total_s"], 3),
+            "rex_s_per_image": round(timing["rex_s"] / total, 4) if total else None,
         }
         append_jsonl(logs_dir(run) / "timings.jsonl", record)
-        print(f"  timers: ReX {record['rex_s']}s ({record['rex_s_per_image']}s per image), "
-              f"confidence pass {record['confidence_s']}s, total {record['total_s']}s")
+        print(f"  timers: ReX {record['rex_s']}s ({record['rex_s_per_image']}s per image, "
+              f"{record['workers']} worker(s)), confidence pass {record['confidence_s']}s, "
+              f"wall {record['total_s']}s")
 
-    sizes = [r[0] for r in results]
-
-    
-    # Results shape: (size, true_class, pred_class, is_correct)
+    # per class, from the per-image rows in measure order
     rows = []
-    for cls in sorted(set(r[1] for r in results)):
-        cls_rows = [r for r in results if r[1] == cls]
+    for cls in sorted(set(r["true_class"] for r in image_rows)):
+        cls_rows = [r for r in image_rows if r["true_class"] == cls]
 
-        cls_sizes = [r[0] for r in cls_rows]
-        cls_correct = sum(1 for r in cls_rows if r[3])
+        cls_sizes = [r["size"] for r in cls_rows]
+        cls_correct = sum(1 for r in cls_rows if r["correct"])
         cls_total = len(cls_rows)
 
         rows.append(
@@ -219,3 +186,146 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, tor
 
     write_csv(image_rows, per_image_path(results_folder, epoch))
     write_csv(rows, results_path(results_folder, epoch))
+
+
+def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, torch_profile=False):
+    """Measure one checkpoint in this process; write its per-image and per-class
+    CSVs into results_folder. (--rex-workers > 1 uses measure_parallel instead.)
+
+    --profile timers logs ReX and model time for this checkpoint; with
+    torch_profile and --profile torch, torch.profiler records its first images.
+    """
+    idx = str(epoch)
+    if n_samples is None:
+        n_samples = cfg.test_size
+
+    if len(data) == 0:
+        raise ValueError("Dataset is empty")
+
+    seed_everything(get_seed(cfg, "rex"))
+
+    device = get_device(cfg)
+    model.eval().to(device)
+
+    loader = stratified_subset(data, n_samples, seed=get_seed(cfg, "data"))
+    rex, model_shape = _make_rex(cfg, model, device)
+
+    # the measured images, in loader order, as indexes into the test set
+    image_indices = loader.dataset.indices
+
+    image_rows = []
+    rex_seconds = confidence_seconds = 0.0
+    measure_start = time.perf_counter()
+
+    run = Path(results_folder).parent.parent
+    profiler = (maybe_torch_profiler(cfg, device, run, f"measure_epoch_{epoch:03d}", measure=True)
+                if torch_profile else maybe_torch_profiler(cfg, device, None, "measure"))
+
+    with profiler:
+        for batch_x, batch_y in loader:
+            for x, y in zip(batch_x, batch_y):
+                row, rex_s, confidence_s = _explain_one(
+                    cfg, model, rex, model_shape, x, y, device, profiler)
+                rex_seconds += rex_s
+                confidence_seconds += confidence_s
+                profiler.step()
+
+                image_rows.append({"idx": idx, "image": image_indices[len(image_rows)], **row})
+                if len(image_rows) % 10 == 0:
+                    _progress(image_rows)
+
+    _write_results(cfg, image_rows, results_folder, epoch, {
+        "workers": 1, "rex_s": rex_seconds, "confidence_s": confidence_seconds,
+        "total_s": time.perf_counter() - measure_start,
+    })
+
+
+# ---------------------------------------------------------------------------
+# --rex-workers N: the measured images split across N processes
+#
+# Each worker builds the test images once (in _worker_init), then for every
+# checkpoint loads that checkpoint itself and explains its share of the images.
+# Processes are started with "spawn" (fork is unsafe once CUDA is in use).
+# ---------------------------------------------------------------------------
+
+_WORKER = {}
+
+
+def _worker_init(cfg: Config, n_samples):
+    import os
+    from src.data import get_mixed_dataset
+
+    # split the CPU's threads between workers instead of each taking them all
+    torch.set_num_threads(max(1, (os.cpu_count() or 1) // max(1, cfg.rex_workers)))
+    _, mix_test = get_mixed_dataset(cfg)
+    _WORKER["cfg"] = cfg
+    # the same images, in the same order, as measure's stratified loader
+    _WORKER["images"] = stratified_subset(mix_test, n_samples, seed=get_seed(cfg, "data")).dataset
+    _WORKER["checkpoint"] = None
+
+
+def _worker_explain(task):
+    from src.utils.load import load_model
+
+    checkpoint, positions = task
+    cfg = _WORKER["cfg"]
+    device = get_device(cfg)
+
+    if _WORKER["checkpoint"] != checkpoint:
+        model = load_model(cfg, checkpoint)
+        model.eval().to(device)
+        _WORKER["model"] = model
+        _WORKER["rex"], _WORKER["model_shape"] = _make_rex(cfg, model, device)
+        _WORKER["checkpoint"] = checkpoint
+
+    seed_everything(get_seed(cfg, "rex"))
+    no_profiler = maybe_torch_profiler(cfg, device, None, "measure")
+
+    out = []
+    for pos in positions:
+        x, y = _WORKER["images"][pos]
+        row, rex_s, confidence_s = _explain_one(
+            cfg, _WORKER["model"], _WORKER["rex"], _WORKER["model_shape"], x, y, device, no_profiler)
+        out.append((pos, row, rex_s, confidence_s))
+    return out
+
+
+def start_rex_workers(cfg: Config, n_samples=None):
+    """A pool of cfg.rex_workers processes ready to measure. Use as a context manager."""
+    import torch.multiprocessing as mp
+
+    if n_samples is None:
+        n_samples = cfg.test_size
+    return mp.get_context("spawn").Pool(
+        cfg.rex_workers, initializer=_worker_init, initargs=(cfg, n_samples))
+
+
+def measure_parallel(cfg: Config, pool, checkpoint, data, results_folder, epoch, n_samples=None):
+    """Like measure, with the images split across the pool's workers.
+
+    Rows are put back in measure order, so the files match a one-process run.
+    """
+    if n_samples is None:
+        n_samples = cfg.test_size
+    measure_start = time.perf_counter()
+
+    # image indices in measure order (the same subset the workers built)
+    image_indices = stratified_subset(data, n_samples, seed=get_seed(cfg, "data")).dataset.indices
+    positions = list(range(len(image_indices)))
+    workers = cfg.rex_workers
+    # interleaved, so every worker gets a similar mix of easy and hard images
+    chunks = [positions[i::workers] for i in range(workers) if positions[i::workers]]
+
+    parts = pool.map(_worker_explain, [(str(checkpoint), chunk) for chunk in chunks])
+    done = sorted((item for part in parts for item in part), key=lambda item: item[0])
+
+    idx = str(epoch)
+    image_rows = [{"idx": idx, "image": image_indices[pos], **row} for pos, row, _, _ in done]
+    _progress(image_rows)
+
+    _write_results(cfg, image_rows, results_folder, epoch, {
+        "workers": workers,
+        "rex_s": sum(item[2] for item in done),
+        "confidence_s": sum(item[3] for item in done),
+        "total_s": time.perf_counter() - measure_start,
+    })
