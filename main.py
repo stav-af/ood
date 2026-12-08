@@ -8,7 +8,7 @@ from src.utils.load import load_model
 from src.train import pretrain, train
 from src.analysis.evaluate import measure, measure_parallel, start_rex_workers
 from src.config import Config
-from src.data import DATASETS, JUNK, get_mixed_dataset, resolve_config
+from src.data import DATASETS, JUNK, get_measure_mix, resolve_config
 from src.utils.device import DEVICES, get_device
 from src.utils.naming import (latest_checkpoint, list_checkpoints, pretrain_run_dir,
                               per_image_path, results_dir, results_path, run_dir)
@@ -24,7 +24,7 @@ torch.multiprocessing.set_sharing_strategy('file_system')
 
 TASKS = {
     "pretrain": "train on the base dataset only",
-    "train": "fine-tune on the base + OOD mix",
+    "train": "fine-tune on the base + OOD mix (or the base alone with --junk none)",
     "measure": "measure ReX explanation sizes for the saved checkpoints",
     "all": "run pretrain, train and measure in order",
 }
@@ -61,7 +61,12 @@ def _config_flags():
     data = flags.add_argument_group("data")
     data.add_argument("--dataset", choices=list(DATASETS), help="base dataset (default: cifar100)")
     data.add_argument("--junk", choices=list(JUNK),
-                      help="where the junk images come from (default: imagenet)")
+                      help="where the junk images come from; none: the control arm, "
+                           "fine-tuned on the base dataset only (default: the dataset's preset)")
+    data.add_argument("--junk-measure", choices=list(JUNK),
+                      help="junk mixed into the images measure explains (default: the run's own "
+                           "--junk); e.g. --junk none --junk-measure fashion measures the control "
+                           "on the same images as the fashion run")
     data.add_argument("--data-root", help="folder holding the cifar subfolder")
     data.add_argument("--norm-mean", type=float, nargs="+", metavar="MEAN",
                       help="normalisation mean, one value per channel (default: the dataset's)")
@@ -71,7 +76,8 @@ def _config_flags():
     data.add_argument("--num-workers", type=int, help="DataLoader worker processes")
     data.add_argument("--batch-size", type=positive_int)
     data.add_argument("--junk-fraction", dest="ood_mix", type=fraction,
-                      help="share of the mixed set that is OOD")
+                      help="share of the mixed set that is OOD (with --junk none: of measure's "
+                           "--junk-measure mix only)")
 
     training = flags.add_argument_group("training")
     training.add_argument("--model", help="timm model name")
@@ -250,7 +256,7 @@ def main(cfg: Config, task):
 
             # built once: the data seed fixes which images are in it, so every
             # checkpoint is measured on the same images
-            _, mix_test = get_mixed_dataset(cfg)
+            mix_test = get_measure_mix(cfg)
 
             if cfg.rex_workers > 1:
                 if cfg.profile == "torch":

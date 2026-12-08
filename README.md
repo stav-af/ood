@@ -46,13 +46,14 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--dataset` | `cifar100` | Base dataset, from the `DATASETS` registry in `src/data.py`: `cifar100` or `mnist` |
-| `--junk` | the dataset's preset (`imagenet` for CIFAR-100) | Where the junk images come from, from the `JUNK` registry: `imagenet` (CIFAR-100 only) or `fashion` (MNIST only) |
+| `--junk` | the dataset's preset (`imagenet` for CIFAR-100) | Where the junk images come from, from the `JUNK` registry: `imagenet` (CIFAR-100 only), `fashion` (MNIST only) or `none` (the control arm: fine-tune on the base dataset only; see [The control arm](#the-control-arm-no-junk)) |
+| `--junk-measure` | the run's own `--junk` | The junk mixed into the images `measure` explains, from the same registry. Changes only `measure`, and adds e.g. `-fashion0.2` to the results folder name |
 | `--norm-mean`, `--norm-std` | the dataset's | Normalisation, one value per channel, e.g. `--norm-mean 0.1307 --norm-std 0.3081` for one-channel data |
 | `--data-root` | `./data` | Folder holding the `cifar` subfolder |
 | `--imagenet-root` | `./data/imagenet` | ImageNet folder (not affected by `--data-root`) |
 | `--num-workers` | `8` | DataLoader worker processes |
 | `--batch-size` | `64` | Batch size |
-| `--junk-fraction` | `0.2` | Share of the mixed set that is OOD, from 0 to 1 |
+| `--junk-fraction` | `0.2` | Share of the mixed set that is OOD, from 0 to 1. With `--junk none`, it only sets the share in measure's `--junk-measure` mix |
 
 ### Training
 
@@ -130,7 +131,7 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--rex-mask-value` | `0` | Value hidden pixels get, in the normalised numbers the model sees. With normalisation, `0` is the mean colour; `-mean/std` is black |
 | `--rex-workers` | `1` | Processes to split the measured images across. Speed only: 1 and 8 workers give byte-identical results. Each worker loads its own copy of the model |
 | `--rex-batch-size` | `128` | ReX batch size. Speed only: results are the same for any batch size |
-| `--results-name` | built from the measure settings, e.g. `n100-t0.5-r0` | Results folder inside the run |
+| `--results-name` | built from the measure settings, e.g. `n100-t0.5-r0`, or `n100-t0.5-r0-fashion0.2` with `--junk-measure` | Results folder inside the run |
 
 `--rex-seed` is under Seeds. ReX hides pixels by setting them to `--rex-mask-value` in the numbers the model sees. With normalised data, `0` is the dataset's mean colour. With unnormalised data, `0` is black.
 
@@ -143,7 +144,7 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--run-name` | built from the junk source, fraction and seeds, e.g. `imagenet0.2-d0-t42` | The fine-tune run, inside the pretrain run, that `train` writes and `measure` reads |
 | `--overwrite` | off | Replace a run that has different settings, or rerun a finished one. With `measure`, replace the results folder and measure every checkpoint again |
 
-Default fine-tune names start with the junk source and fraction (`imagenet0.2`). `s` is used when the data and train seeds are equal (`--seed 7` gives `imagenet0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
+Default fine-tune names start with the junk source and fraction (`imagenet0.2`), or `none` for the control arm. `s` is used when the data and train seeds are equal (`--seed 7` gives `imagenet0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
 
 ### Datasets and junk
 
@@ -152,7 +153,7 @@ Datasets and junk sources are chosen by name from two registries in `src/data.py
 | Registry | Entries | A builder returns |
 | --- | --- | --- |
 | `DATASETS` | `cifar100`, `mnist` | The clean train and test sets, plus a spec: number of classes, channels, image size, normalisation and augmentation |
-| `JUNK` | `imagenet`, `fashion` | Given the base train and test sets: the base sets to use, and junk train and test sets with every image labelled as junk |
+| `JUNK` | `imagenet`, `fashion`, `none` | Given the base train and test sets: the base sets to use, and junk train and test sets with every image labelled as junk |
 
 The dataset decides `num_classes` (its classes plus one junk class), the junk label (the last class, `100` for CIFAR-100), the image size and the normalisation. Those are filled in when the config is built, and `--dry-run` shows them.
 
@@ -197,6 +198,8 @@ runs/<dataset>/<model>/
           per_image_epoch_000.csv ...   one per measured checkpoint, one row per image
         n100-t0.3-r0/               the same checkpoints, another threshold
     imagenet0.5-d0-t42/                 another fine-tune of the same pretrain
+    none-d0-t42/                        the control arm (--junk none)
+      results/n100-t0.5-r0-imagenet0.2/   measured on the imagenet0.2 mix (--junk-measure)
   pretrain-e30-s42/
     imagenet0.2-d0-t42/                 same fine-tune settings, different pretrain
 ```
@@ -205,7 +208,7 @@ runs/<dataset>/<model>/
 - `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
 - The last epoch is always saved. `--save-every` adds checkpoints in between. A pretrain run saves only its last epoch.
 - `measure` measures every checkpoint in `checkpoints/`, including 0, and writes two files per checkpoint into the results folder (see [Results files](#results-files)). Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
-- Each set of measure settings gets its own results folder, so one run can be measured several ways. `measure.json` holds `settings` (number of samples, ReX threshold, ReX seed, mask value), which are compared, and `recorded` (ReX batch size, ReX version, device), which aren't.
+- Each set of measure settings gets its own results folder, so one run can be measured several ways. `measure.json` holds `settings` (number of samples, ReX threshold, ReX seed, mask value, and with `--junk-measure` the measure junk and fraction), which are compared, and `recorded` (ReX batch size, ReX version, device), which aren't.
 - If the results folder exists with different `settings`, `measure` stops and lists them. Use `--results-name` for a new folder, or `--overwrite` to replace it.
 - Checkpoints that already have both results files are skipped, so running `measure` again continues where it stopped. If every checkpoint is done, no data is loaded. `--overwrite` deletes the results folder and measures every checkpoint again.
 - `python3 -m src.analysis.visualize` reads every results folder under `runs/` (`--results-dir`) and writes plots to `visualizations/` (`--out-dir`):
@@ -290,6 +293,22 @@ python3 main.py all --train-seed 2        # → pretrain-e12-s42/imagenet0.2-d0-
 ```
 
 Fine-tune settings are `--junk-fraction`, `--epochs`, `--train-seed`, `--data-seed`, `--precision.train`, and the `.train` versions of `--lr`, `--wd` and `--train-label-smoothing`. `--lr` without `.train` changes both phases, so it needs a new pretrain.
+
+### The control arm (no junk)
+
+`--junk none` fine-tunes on the base dataset alone, from the same pretrain run as the junk runs. It answers what fine-tuning does without junk:
+
+```bash
+python3 main.py all --dataset mnist                                # → pretrain-e3-s42/fashion0.2-d0-t42/
+python3 main.py all --dataset mnist --junk none --junk-measure fashion
+                                     # → pretrain-e3-s42/none-d0-t42/results/n100-t0.5-r0-fashion0.2/
+```
+
+- Both arms see every base image: the junk mix already uses all of them and adds junk on top (MNIST: 60,000 digits + 15,000 FashionMNIST). So the junk images are the only difference. Both run the same number of epochs; the control has fewer steps per epoch (60,000 images instead of 75,000), and the cosine learning rate steps per epoch, so it is the same in both.
+- The model keeps its junk output (11 or 101 classes), so it loads the same pretrain checkpoint. No image is labelled junk, so `p_junk` shows how much probability lands on an output that was never trained on anything.
+- `--junk-measure fashion` measures the control on the same images, in the same order, as the fashion run: the images depend only on the dataset, the measure junk, `--junk-fraction` and the data seed. The two `per_image_epoch_NNN.csv` files then line up row by row, and checkpoint 0 (the shared pretrain weights) gives identical files.
+- Without `--junk-measure`, the control is measured on base images only (results folder `n100-t0.5-r0`).
+- `--junk-measure` works on any run, e.g. `--junk-measure none` measures a junk run on base images only.
 
 ### A different pretrain
 
