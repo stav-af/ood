@@ -1,0 +1,6 @@
+# ViT-B/16 on CIFAR-100 with ImageNet junk, on A100s (gpu partition).
+# One precision for every arm, so the arms differ only in their data.
+--dataset cifar100
+--precision bf16
+# fine-tunes are compared at checkpoint 60 (as in the Nov 17 runs)
+--epochs.train 60
