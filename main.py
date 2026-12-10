@@ -49,7 +49,8 @@ if __name__ == "__main__":
     args = parse_args()
     try:
         cfg = build_config(args)
-    except ValueError as error:  # e.g. junk that doesn't fit the dataset
+    # e.g. junk that doesn't fit the dataset, or a --run folder that can't be read
+    except (ValueError, RunMismatch, FileNotFoundError) as error:
         raise SystemExit(f"error: {error}")
 
     if args.dry_run:
