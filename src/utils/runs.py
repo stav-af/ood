@@ -155,6 +155,18 @@ def _preset_files(argv):
             for arg in argv if arg.startswith("@") and Path(arg[1:]).is_file()}
 
 
+# SLURM's description of the job, recorded at each launch. A requeued job keeps
+# its SLURM_JOB_ID; SLURM_RESTART_COUNT says how many times it was requeued.
+_SLURM_VARS = ("SLURM_JOB_ID", "SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID", "SLURM_RESTART_COUNT",
+               "SLURM_JOB_PARTITION", "SLURM_CPUS_PER_TASK", "SLURM_JOB_NODELIST")
+
+
+def _slurm():
+    """The SLURM variables set for this process, or None outside SLURM."""
+    found = {name: os.environ[name] for name in _SLURM_VARS if name in os.environ}
+    return found or None
+
+
 def _log_launch(run, cfg, task, outcome, results=None):
     status = _git("status", "--porcelain", "--untracked-files=no")
     launch = {
@@ -166,7 +178,8 @@ def _log_launch(run, cfg, task, outcome, results=None):
         "git_uncommitted_changes": None if status is None else bool(status),
         "command": sys.argv,
         "presets": _preset_files(sys.argv[1:]),
-        "job_id": os.environ.get("JOB_ID"),
+        "job_id": os.environ.get("JOB_ID"),  # Kubernetes
+        "slurm": _slurm(),
         "host": socket.gethostname(),
         "device": str(get_device(cfg)),
         "torch": torch.__version__,
