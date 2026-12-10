@@ -1,0 +1,4 @@
+# pyproject.toml
+[tool.pyright]
+typeCheckingMode = "standard"
+pythonVersion = "3.10"   # the oldest Python you'll run on; check CREATE's

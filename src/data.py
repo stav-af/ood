@@ -9,7 +9,7 @@ from collections import defaultdict
 from tqdm import tqdm
 
 from src.config import Config
-from src.utils.seed import get_seed, make_generator
+from src.utils.seed import make_generator
 
 IN_CIFAR_CLASSES = [
     0, 1, 2, 3, 4, 5, 6, 107, 118, 119, 120, 121, 122, 124, 147, 148, 150,
@@ -199,7 +199,7 @@ def build_cifar100(cfg: Config):
     except RuntimeError as error:
         raise _missing("CIFAR-100", data_root, error) from error
 
-    loader = make_loader(cfg, stats_train_ds, get_seed(cfg, "data"))
+    loader = make_loader(cfg, stats_train_ds, cfg.data_seed)
 
     mean, std = _get_mean_std(cfg, loader)
     train_tf, test_tf = _get_transforms(cfg, mean, std)
@@ -234,7 +234,7 @@ def imagenet_junk(cfg: Config, base_train, base_test, excluded_idxs=IN_CIFAR_CLA
 
     print("filtering imagenet")
     stats_train_ds = make_loader(cfg, FilterByClassIdx(cfg, stats_train_base, excluded_idxs),
-                                 get_seed(cfg, "data"))
+                                 cfg.data_seed)
 
     # mean, std = _get_mean_std(stats_train_ds)
     mean, std = cfg.norm_mean, cfg.norm_std
@@ -321,7 +321,8 @@ def resolve_config(cfg: Config):
 
     Fields left as None are filled from the dataset's spec: num_classes (its
     classes plus the junk class), ood_label (the junk class: the last one),
-    image_size, norm_mean and norm_std. Safe to call more than once.
+    image_size, norm_mean and norm_std; and junk_measure from junk (measure
+    explains the run's own mix). Safe to call more than once.
     """
     if cfg.dataset not in DATASETS:
         raise ValueError(f"unknown dataset {cfg.dataset!r}; choose from {', '.join(DATASETS)}")
@@ -347,6 +348,7 @@ def resolve_config(cfg: Config):
         "image_size": spec.image_size,
         "norm_mean": spec.mean,
         "norm_std": spec.std,
+        "junk_measure": cfg.junk,
     }
     return replace(cfg, **{name: value for name, value in defaults.items()
                            if getattr(cfg, name) is None})
@@ -370,7 +372,7 @@ def _junk_sets(cfg: Config, junk):
 def get_base(cfg: Config):
     """Loaders for the base dataset only (no junk): what pretraining sees."""
     base_train, base_test = _base_sets(cfg)
-    seed = get_seed(cfg, "pretrain")
+    seed = cfg.pretrain.seed
     return make_loader(cfg, base_train, seed), make_loader(cfg, base_test, seed)
 
 
@@ -415,29 +417,29 @@ def mix_datasets(a, b, p=0.2, total_size=None, seed=0):
 def _mix(cfg: Config, base, junk, loader_seed):
     """A loader over base with junk mixed in (--junk-fraction, picked by the data seed)."""
     if junk is not None:  # --junk none: the base images alone
-        base = mix_datasets(base, junk, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
+        base = mix_datasets(base, junk, p=cfg.ood_mix, seed=cfg.data_seed)
     return make_loader(cfg, base, loader_seed)
 
 
 def get_train_mix(cfg: Config):
     """(train, validation) loaders for train runs: the base dataset with --junk mixed in."""
     base_train, base_test, junk_train, junk_test = _junk_sets(cfg, cfg.junk)
-    seed = get_seed(cfg, "train")
+    seed = cfg.train.seed
     return _mix(cfg, base_train, junk_train, seed), _mix(cfg, base_test, junk_test, seed)
 
 
 def get_measure_mix(cfg: Config):
     """The test loader measure picks its images from: the base test set with
-    cfg.measure_junk mixed in (--junk-measure, or the run's own junk).
+    cfg.junk_measure mixed in (--junk-measure, or the run's own junk).
 
     The images depend only on the dataset, measure junk, --junk-fraction and
     data seed, so a control run measured with --junk-measure fashion gets the
     same images, in the same order, as the fashion run.
     """
-    _, base_test, _, junk_test = _junk_sets(cfg, cfg.measure_junk)
+    _, base_test, _, junk_test = _junk_sets(cfg, cfg.junk_measure)
     # measure never iterates this loader, only picks images from its dataset
     # (stratified_subset), so its shuffle seed doesn't matter
-    return _mix(cfg, base_test, junk_test, get_seed(cfg, "data"))
+    return _mix(cfg, base_test, junk_test, cfg.data_seed)
 
 
 def stratified_subset(loader: DataLoader, n=100, seed=0):

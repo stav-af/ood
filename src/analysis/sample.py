@@ -12,7 +12,7 @@ from src.analysis.evaluate import tensor_to_pil
 from src.data import get_junk, image_shape, resolve_config
 from src.config import Config
 from src.utils.device import get_device
-from src.utils.seed import get_seed, seed_everything
+from src.utils.seed import seed_everything
 
 
 CIFAR100_LABELS = {
@@ -84,7 +84,7 @@ def save_rex_example(cfg: Config, model, x, y, idx, out_dir, device):
     rex = ReX(model, model_shape, device, "RGB")
     rex.args.minimum_confidence_threshold = 0.5
     rex.args.batch_size = 128
-    rex.args.seed = get_seed(cfg, "rex")
+    rex.args.seed = cfg.rex_seed
 
     d = Data(
         input=tensor_to_pil(x, mean=mean, std=std),
@@ -147,7 +147,7 @@ def sample_rex_examples(cfg: Config, model, dataset, out_dir="visualizations/exa
     device = get_device(cfg)
     model.eval().to(device)
 
-    indices = stratified_indices(dataset, per_class=per_class, seed=get_seed(cfg, "data"))
+    indices = stratified_indices(dataset, per_class=per_class, seed=cfg.data_seed)
 
     for idx in indices:
         x, y = dataset[idx]
@@ -158,12 +158,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-dir", default="visualizations/examples")
     parser.add_argument("--per-class", type=int, default=100)
-    parser.add_argument("--seed", type=int, help="sets the data and ReX seeds")
+    parser.add_argument("--seed", type=int, default=0, help="sets the data and ReX seeds")
     parser.add_argument("--checkpoint", required=True,
                         help="e.g. runs/cifar100/vit_base_patch16_224/pretrain-e12-s42/imagenet0.2-d0-t42/checkpoints/epoch_060.pth")
     args = parser.parse_args()
-    cfg = resolve_config(Config(seed=args.seed))
-    seed_everything(get_seed(cfg, "data"))
+    cfg = resolve_config(Config(data_seed=args.seed, rex_seed=args.seed))
+    seed_everything(cfg.data_seed)
 
     print("loading model")
     model = build_model(cfg)
@@ -178,7 +178,7 @@ if __name__ == "__main__":
     print("getting data")
     data, _ = get_junk(cfg)  # the junk training images, as a dataset
 
-    generator = torch.Generator().manual_seed(get_seed(cfg, "data"))
+    generator = torch.Generator().manual_seed(cfg.data_seed)
     indices = torch.randperm(len(data), generator=generator)[:500].tolist()
     test = Subset(data, indices)
 

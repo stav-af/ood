@@ -15,7 +15,6 @@ from src.utils.naming import pretrain_run_dir, results_dir, run_dir
 from src.utils.phase import PHASES, for_phase
 from src.utils.precision import PRECISIONS, resolve_precision
 from src.utils.profiling import PROFILE_MODES
-from src.utils.seed import DEFAULT_SEEDS, get_seed
 
 
 TASKS = {
@@ -223,8 +222,8 @@ def print_dry_run(cfg: Config, task):
     print(f"task: {task}")
     for name, value in asdict(cfg).items():
         print(f"{name} = {value!r}")
-    print("seeds in use: "
-          + ", ".join(f"{kind} {get_seed(cfg, kind)}" for kind in DEFAULT_SEEDS))
+    print(f"seeds in use: data {cfg.data_seed}, pretrain {cfg.pretrain.seed}, "
+          f"train {cfg.train.seed}, rex {cfg.rex_seed}")
     device = get_device(cfg)
     for phase in PHASES:
         phase_cfg = for_phase(cfg, phase)

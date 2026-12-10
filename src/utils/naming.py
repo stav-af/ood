@@ -22,27 +22,27 @@ import re
 from pathlib import Path
 
 from src.config import Config
-from src.utils.seed import get_seed
 
 
 def model_runs_dir(cfg: Config):
     return Path(cfg.runs_dir) / cfg.dataset / cfg.model
 
 
-def _seed_part(cfg: Config, kinds):
-    seeds = [get_seed(cfg, kind) for kind in kinds]
-    if len(set(seeds)) == 1:
-        return f"s{seeds[0]}"
-    return "-".join(f"{kind[0]}{seed}" for kind, seed in zip(kinds, seeds))
+def _seed_part(seeds):
+    """{"d": 0, "t": 42} -> "d0-t42", or "s3" when every seed is the same."""
+    values = set(seeds.values())
+    if len(values) == 1:
+        return f"s{values.pop()}"
+    return "-".join(f"{prefix}{seed}" for prefix, seed in seeds.items())
 
 
 def default_pretrain_name(cfg: Config):
     # pretraining never sees junk, so the junk settings are not in the name
-    return f"pretrain-e{cfg.pretrain_epochs}-s{get_seed(cfg, 'pretrain')}"
+    return f"pretrain-e{cfg.pretrain_epochs}-s{cfg.pretrain.seed}"
 
 
 def default_run_name(cfg: Config):
-    return f"{_mix_name(cfg.junk, cfg)}-{_seed_part(cfg, ['data', 'train'])}"
+    return f"{_mix_name(cfg.junk, cfg)}-{_seed_part({'d': cfg.data_seed, 't': cfg.train.seed})}"
 
 
 def _mix_name(junk, cfg: Config):
@@ -94,10 +94,10 @@ def latest_checkpoint(run):
 
 
 def default_results_name(cfg: Config):
-    name = f"n{cfg.test_size}-t{cfg.rex_threshold:g}-r{get_seed(cfg, 'rex')}"
+    name = f"n{cfg.test_size}-t{cfg.rex_threshold:g}-r{cfg.rex_seed}"
     # measured on another junk mix than the run trained on (--junk-measure)
-    if cfg.measure_junk != cfg.junk:
-        name += f"-{_mix_name(cfg.measure_junk, cfg)}"
+    if cfg.junk_measure != cfg.junk:
+        name += f"-{_mix_name(cfg.junk_measure, cfg)}"
     return name
 
 

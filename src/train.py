@@ -16,7 +16,7 @@ from src.utils.profiling import EpochTimer, maybe_torch_profiler
 from src.utils.load import load_model
 from src.utils.device import get_device
 from src.utils.precision import autocast, resolve_precision
-from src.utils.seed import get_seed, seed_everything
+from src.utils.seed import seed_everything
 
 from src.config import Config
 
@@ -122,7 +122,7 @@ def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, mode
 
 def pretrain(cfg: Config):
     cfg = for_phase(cfg, "pretrain")  # pretrain lr, wd and smoothing
-    seed_everything(get_seed(cfg, "pretrain"))
+    seed_everything(cfg.pretrain.seed)
 
     base_train, base_test = get_base(cfg)
 
@@ -133,7 +133,7 @@ def pretrain(cfg: Config):
 
 def train(cfg: Config):
     cfg = for_phase(cfg, "train")  # train lr, wd and smoothing
-    seed_everything(get_seed(cfg, "train"))
+    seed_everything(cfg.train.seed)
 
     # fail before loading any data if there is no pretrained model
     start = latest_checkpoint(pretrain_run_dir(cfg))

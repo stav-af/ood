@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 
 
 def setting(default, *, phase=(), recorded=(), derived=None):
@@ -10,7 +10,8 @@ def setting(default, *, phase=(), recorded=(), derived=None):
     recorded: the runs it is saved in without being compared: it says where or
               how fast, not what is produced.
     derived:  where code turns it into a compared value instead, for settings a
-              tag can't describe (seeds, precision, per-phase overrides).
+              tag can't describe (e.g. precision, compared resolved: "auto" is
+              fp16 on one machine and fp32 on another).
     None of the three: speed or naming only.
     """
     return field(default=default, metadata={"phase": phase, "recorded": recorded, "derived": derived})
@@ -46,8 +47,9 @@ class Config:
     dataset: str = setting("cifar100", phase=FULL_TRAIN)
     # "none": the control arm, trained on the base dataset only
     junk: str = setting("imagenet", phase=TRAIN)
-    # junk mixed into measure's images; None: the run's own junk
-    junk_measure: str | None = setting(None, derived="measure_settings in src/utils/runs.py")
+    # junk mixed into the images measure explains; None: not given, and
+    # resolve_config in src/data.py fills in the run's own junk
+    junk_measure: str | None = setting(None, phase=MEASURE)
     data_root: str = setting("./data", recorded=FULL_TRAIN)
     imagenet_root: str = setting("./data/imagenet", recorded=TRAIN)
     # num_workers does change which random augmentations each image gets, but
@@ -60,7 +62,7 @@ class Config:
     norm_std: tuple[float, ...] | None = setting(None, phase=FULL_TRAIN)
 
     #training
-    ood_mix: float = setting(0.2, phase=TRAIN)
+    ood_mix: float = setting(0.2, phase=TRAIN+MEASURE)
     
     val_label_smoothing: float = setting(0.01, recorded=FULL_TRAIN)
 
@@ -94,8 +96,11 @@ class Config:
     init_from: str | None = setting(None)
     overwrite: bool = setting(False)  # replace a run that has different settings, or force a rerun
 
-    # seeds
+    # seeds. Each phase's own seed (cfg.pretrain.seed, cfg.train.seed) sets its
+    # initialisation, shuffling, augmentation and dropout.
+    # data: which junk images are mixed in, and which images measure explains
     data_seed: int = setting(0, phase=TRAIN+MEASURE)
+    # rex: ReX's explanation search
     rex_seed: int = setting(0, phase=MEASURE)
 
     # measure (ReX)
@@ -107,11 +112,6 @@ class Config:
     # value hidden pixels are set to, on the normalised tensor (0 = the mean colour)
     rex_mask_value: float = setting(0, phase=MEASURE)
     results_name: str | None = setting(None)  # None: built from the measure settings, e.g. n100-t0.5-r0
-
-    @property
-    def measure_junk(self):
-        """The junk mixed into measure's images: --junk-measure, or the run's own junk."""
-        return self.junk_measure or self.junk
 
 
 def tagged(tag, kind):
@@ -144,3 +144,14 @@ for _cls in (Config, PhaseConfig):
                             "the block it sits in decides the phase")
         if _cls is Config and "own" in _runs:
             raise TypeError(f"{_name} is tagged OWN, which only means something inside PhaseConfig")
+
+def get_setting(cfg: Config, name):
+    field_name, _, phase = name.partition(".")
+    return getattr(getattr(cfg,phase) if phase else cfg, field_name)
+
+def apply_overrides(cfg: Config, overrides):
+    top, blocks = {}, {phase: {} for phase in PHASES}
+    for name , value in overrides.items():
+        field_name, _, phase = name.partition(".")
+        (blocks[phase] if phase else top)[field_name] = value
+    return replace(cfg, **top, **{p: replace(getattr(cfg,p), **v) for p, v in blocks.items()})
