@@ -22,7 +22,9 @@ FULL_TRAIN = ("pretrain", "train")
 PRETRAIN = ("pretrain",)
 TRAIN = ("train",)
 MEASURE = ("measure",)
+
 OWN = ("own",)
+PHASES = ("pretrain", "train")
 
 
 @dataclass(frozen=True)
@@ -68,7 +70,7 @@ class Config:
     # precision (training and validation, not measure); compared resolved,
     # because "auto" means fp16 on one machine and fp32 on another
 
-    pretrain: PhaseConfig = setting(PhaseConfig(epochs=12, save_every=1))
+    pretrain: PhaseConfig = setting(PhaseConfig(epochs=12, save_every=None))
     train: PhaseConfig = setting(PhaseConfig(epochs=12, save_every=1))
 
     # model
@@ -112,16 +114,33 @@ class Config:
         return self.junk_measure or self.junk
 
 
-def tagged(tag, run):
-    """Names of the Config fields whose tag ("phase" or "recorded") includes run."""
-    return tuple(f.name for f in fields(Config) if run in f.metadata[tag])
+def tagged(tag, kind):
+    """Names of the settings whose tag ("phase" or "recorded") includes kind.
+
+    kind is "pretrain", "train" or "measure". For a phase, the fields of its
+    PhaseConfig block tagged OWN come too, under their flag names, e.g. "lr.train".
+    """
+    names = [f.name for f in fields(Config) if kind in f.metadata[tag]]
+    if kind in PHASES:
+        names += [f"{f.name}.{kind}" for f in fields(PhaseConfig) if "own" in f.metadata[tag]]
+    return tuple(names)
 
 
 # Every field must say what it decides, so a new setting can't silently be left
 # out of the run check (which would reuse a run made with a different value).
-for _field in fields(Config):
-    if "phase" not in _field.metadata:
-        raise TypeError(
-            f"Config.{_field.name} is a plain field: declare it with setting(...) and say "
-            "whether it changes results (phase=), is only saved (recorded=), or neither"
-        )
+# Inside PhaseConfig the block decides which run a field belongs to, so OWN is
+# the only tag allowed there, and it means nothing anywhere else.
+for _cls in (Config, PhaseConfig):
+    for _field in fields(_cls):
+        _name = f"{_cls.__name__}.{_field.name}"
+        if "phase" not in _field.metadata:
+            raise TypeError(
+                f"{_name} is a plain field: declare it with setting(...) and say "
+                "whether it changes results (phase=), is only saved (recorded=), or neither"
+            )
+        _runs = set(_field.metadata["phase"]) | set(_field.metadata["recorded"])
+        if _cls is PhaseConfig and _runs - set(OWN):
+            raise TypeError(f"{_name} is tagged {sorted(_runs)}: inside PhaseConfig use OWN, "
+                            "the block it sits in decides the phase")
+        if _cls is Config and "own" in _runs:
+            raise TypeError(f"{_name} is tagged OWN, which only means something inside PhaseConfig")
