@@ -160,7 +160,7 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--rex-mask-value` | `0` | Value hidden pixels get, in the normalised numbers the model sees. With normalisation, `0` is the mean colour; `-mean/std` is black |
 | `--rex-workers` | `1` | Processes to split the measured images across. Speed only: 1 and 8 workers give byte-identical results. Each worker loads its own copy of the model |
 | `--rex-batch-size` | `128` | ReX batch size. Speed only: results are the same for any batch size |
-| `--results-name` | built from the measure settings, e.g. `n100-t0.5-r0`, or `n100-t0.5-r0-fashion0.2` with `--junk-measure` | Results folder inside the run |
+| `--results-name` | built from the measure settings, e.g. `n100-t0.5-r0`; `-m<value>` is added for a `--rex-mask-value` other than 0, and `-fashion0.2` with `--junk-measure` | Results folder inside the run |
 
 `--rex-seed` is under Seeds. ReX hides pixels by setting them to `--rex-mask-value` in the numbers the model sees. With normalised data, `0` is the dataset's mean colour. With unnormalised data, `0` is black.
 
@@ -214,10 +214,12 @@ runs/<dataset>/<model>/
   pretrain-e12-s42/                 pretrain run
     config.json
     history.jsonl
+    metrics.jsonl
     checkpoints/epoch_012.pth
     imagenet0.2-d0-t42/                 train run started from it
       config.json
       history.jsonl
+      metrics.jsonl
       checkpoints/epoch_000.pth     copy of the pretrain checkpoint it started from
                   epoch_001.pth ...
       results/
@@ -234,7 +236,8 @@ runs/<dataset>/<model>/
 ```
 
 - `config.json` is written when the run starts. `settings` holds what changes the trained model, under the same names as the flags (`"lr.train"`): model, image size, normalisation, batch size, and the run's own phase settings (epochs, seed, lr, weight decay, label smoothing, precision resolved so `auto` is stored as `fp16` or `fp32`); a train run adds the junk source and fraction, junk label and data seed. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every.X`. A train run also stores `init_from` and a copy of its pretrain run's `config.json`.
-- `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
+- `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line and the presets it read (with a hash of each), `JOB_ID` (Kubernetes) and under SLURM the job's variables (`SLURM_JOB_ID`, array job and task IDs, `SLURM_RESTART_COUNT` for requeues, partition, CPUs, nodes), host, device and torch version.
+- `metrics.jsonl` gets one line per training epoch: phase, epoch, learning rate, `train_loss` and `train_acc_running` (averaged over the epoch's batches as they were trained on: augmented, in train mode, while the weights changed, so not a clean train-set accuracy), `val_loss` and `val_acc`.
 - The last epoch is always saved. `--save-every.X` adds checkpoints in between. By default a pretrain run saves only its last epoch, and a train run every epoch.
 - `measure` measures every checkpoint in `checkpoints/`, including 0, and writes two files per checkpoint into the results folder (see [Results files](#results-files)). Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
 - Each set of measure settings gets its own results folder, so one run can be measured several ways. `measure.json` holds `settings` (measure junk and fraction, data seed, number of samples, ReX threshold, ReX seed, mask value), which are compared, and `recorded` (ReX batch size, ReX version, device), which aren't.
