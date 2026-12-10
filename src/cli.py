@@ -9,8 +9,8 @@ import argparse
 import math
 from dataclasses import asdict
 
-from src.config import PHASES, Config, apply_overrides, setting_names
-from src.data import DATASETS, JUNK, resolve_config
+from src.config import PHASES, Config, setting_names
+from src.data import DATASETS, JUNK, dataset_config
 from src.utils.device import DEVICES, get_device
 from src.utils.naming import pretrain_run_dir, results_dir, run_dir
 from src.utils.precision import PRECISIONS, resolve_precision
@@ -213,12 +213,8 @@ def build_config(args):
             value = given.pop(name)
             shared.update({f"{name}.{phase}": value for phase in PHASES})
 
-    dataset = given.get("dataset", Config().dataset)
-    cfg = apply_overrides(Config(), DATASETS[dataset].preset)
-    cfg = apply_overrides(apply_overrides(cfg, shared), given)
-    # fills the settings the dataset decides (classes, junk label, image size,
-    # normalisation, measure's junk) and rejects unknown or incompatible dataset/junk names
-    return resolve_config(cfg)
+    # given last, so --lr.train wins over the lr.train that --lr set
+    return dataset_config({**shared, **given})
 
 
 def print_dry_run(cfg: Config, task):

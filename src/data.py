@@ -8,7 +8,7 @@ from collections import defaultdict
 
 from tqdm import tqdm
 
-from src.config import Config
+from src.config import Config, apply_overrides
 from src.utils.seed import make_generator
 
 IN_CIFAR_CLASSES = [
@@ -297,6 +297,7 @@ DATASETS = {
         spec=DatasetSpec(num_classes=100, channels=3, image_size=224,
                          mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
         build=build_cifar100,
+        preset={"junk": "imagenet", "model": "vit_base_patch16_224"},
     ),
     "mnist": DatasetEntry(
         # unnormalised (mean 0, std 1), so ReX's mask value 0 is black: hiding
@@ -353,6 +354,20 @@ def resolve_config(cfg: Config):
     }
     return replace(cfg, **{name: value for name, value in defaults.items()
                            if getattr(cfg, name) is None})
+
+
+def dataset_config(overrides=None):
+    """The Config for overrides ({setting name: value}, e.g. {"dataset": "mnist"}).
+
+    The Config defaults, then the dataset's preset, then overrides, then what the
+    dataset decides (resolve_config). Every entry point builds its Config here,
+    so none of them skips the preset.
+    """
+    overrides = dict(overrides or {})
+    dataset = overrides.get("dataset", Config().dataset)
+    # an unknown dataset gets no preset here, and resolve_config's clear error
+    preset = DATASETS[dataset].preset if dataset in DATASETS else {}
+    return resolve_config(apply_overrides(apply_overrides(Config(), preset), overrides))
 
 
 def image_shape(cfg: Config):
