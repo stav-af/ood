@@ -22,6 +22,20 @@ FULL_TRAIN = ("pretrain", "train")
 PRETRAIN = ("pretrain",)
 TRAIN = ("train",)
 MEASURE = ("measure",)
+OWN = ("own",)
+
+
+@dataclass(frozen=True)
+class PhaseConfig:
+    epochs: int = setting(3, phase=OWN)
+    seed: int = setting(42, phase=OWN)
+    lr: float = setting(3e-4, phase=OWN)
+    wd: float = setting(0.05, phase=OWN)
+    label_smoothing: float = setting(0.1, phase=OWN)
+    precision: str = setting("auto", phase=OWN)
+    gradient_scaling: bool | None = setting(None, phase=OWN)
+    save_every: int | None = setting(None, recorded=OWN)
+    
 
 
 @dataclass(frozen=True)
@@ -43,35 +57,19 @@ class Config:
     norm_mean: tuple[float, ...] | None = setting(None, phase=FULL_TRAIN)  # normalisation the data is loaded with
     norm_std: tuple[float, ...] | None = setting(None, phase=FULL_TRAIN)
 
-    # pretraining
-    pretrain_epochs: int = setting(12, phase=PRETRAIN)
-
-    # training
-    train_epochs: int = setting(60, phase=TRAIN)
-    save_every: int = setting(1, recorded=TRAIN)
-    lr: float = setting(3e-4, phase=FULL_TRAIN)
-    wd: float = setting(0.05, phase=FULL_TRAIN)
+    #training
     ood_mix: float = setting(0.2, phase=TRAIN)
-    train_label_smoothing: float = setting(0.1, phase=FULL_TRAIN)
+    
     val_label_smoothing: float = setting(0.01, recorded=FULL_TRAIN)
 
     # per-phase overrides of lr, wd and train_label_smoothing
     # (None: use the shared value above)
-    lr_pretrain: float | None = setting(None, derived="for_phase in src/utils/phase.py copies it into lr")
-    lr_train: float | None = setting(None, derived="for_phase in src/utils/phase.py copies it into lr")
-    wd_pretrain: float | None = setting(None, derived="for_phase in src/utils/phase.py copies it into wd")
-    wd_train: float | None = setting(None, derived="for_phase in src/utils/phase.py copies it into wd")
-    train_label_smoothing_pretrain: float | None = setting(
-        None, derived="for_phase in src/utils/phase.py copies it into train_label_smoothing")
-    train_label_smoothing_train: float | None = setting(
-        None, derived="for_phase in src/utils/phase.py copies it into train_label_smoothing")
 
     # precision (training and validation, not measure); compared resolved,
     # because "auto" means fp16 on one machine and fp32 on another
-    precision: str = setting("auto", derived="resolve_precision in src/utils/precision.py")
-    precision_pretrain: str | None = setting(None, derived="for_phase in src/utils/phase.py copies it into precision")  # None: use precision
-    precision_train: str | None = setting(None, derived="for_phase in src/utils/phase.py copies it into precision")  # None: use precision
-    gradient_scaling: bool | None = setting(None, derived="resolve_precision in src/utils/precision.py")  # None: on only for fp16
+
+    pretrain: PhaseConfig = setting(PhaseConfig(epochs=12, save_every=1))
+    train: PhaseConfig = setting(PhaseConfig(epochs=12, save_every=1))
 
     # model
     model: str = setting("vit_base_patch16_224", phase=FULL_TRAIN)
@@ -95,10 +93,7 @@ class Config:
     overwrite: bool = setting(False)  # replace a run that has different settings, or force a rerun
 
     # seeds (None: see get_seed in src/utils/seed.py)
-    seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")  # sets all four below
     data_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")
-    pretrain_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")
-    train_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")  # train runs only
     rex_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")
 
     # measure (ReX)
