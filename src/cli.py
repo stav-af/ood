@@ -94,7 +94,7 @@ def _config_flags():
 
     All default to None ("not given"), so only supplied flags override Config.
     """
-    flags = argparse.ArgumentParser(add_help=False)
+    flags = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
 
     data = flags.add_argument_group("data")
     data.add_argument("--dataset", choices=list(DATASETS), help="base dataset (default: cifar100)")
