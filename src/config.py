@@ -95,8 +95,8 @@ class Config:
     overwrite: bool = setting(False)  # replace a run that has different settings, or force a rerun
 
     # seeds (None: see get_seed in src/utils/seed.py)
-    data_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")
-    rex_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")
+    data_speed: int = setting(0, phase=TRAIN+MEASURE)
+    rex_seed: int = setting(0, phase=MEASURE)
 
     # measure (ReX)
     test_size: int = setting(100, phase=MEASURE)  # saved as n_samples in measure.json
