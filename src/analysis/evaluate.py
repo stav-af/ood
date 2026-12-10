@@ -10,9 +10,10 @@ from rex_xai.input.input_data import Data
 
 from src.data import get_measure_mix, image_shape, stratified_subset
 from src.config import Config
-from src.utils.device import get_device
+from src.utils.device import allowed_cpus, get_device
 from src.utils.load import load_model
-from src.utils.naming import list_checkpoints, per_image_path, results_dir, results_path, run_dir
+from src.utils.naming import (list_checkpoints, per_image_path, results_dir, results_path, run_dir,
+                              run_of_results)
 from src.utils.profiling import append_jsonl, logs_dir, maybe_torch_profiler
 from src.utils.runs import start_run, write_atomic
 from src.utils.seed import seed_everything
@@ -39,6 +40,9 @@ def write_csv(rows, path):
     Written whole at the end, so an interrupted measure leaves no file
     and the checkpoint is measured again next time.
     """
+    if not rows:
+        raise ValueError(f"no rows to write to {path}: no images were measured")
+
     def write(tmp):
         with open(tmp, "w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=rows[0].keys())
@@ -87,21 +91,20 @@ def _explain_one(cfg: Config, model, rex, model_shape, x, y, device, profiler):
     rex.data = d
 
     image_start = time.perf_counter()
-    search = profiler.region("rex_search")
-    search.__enter__()
-    rex.set_target()
+    with profiler.region("rex_search"):
+        rex.set_target()
 
-    pred_class = int(rex.data.target.classification)
-    true_class = int(y)
-    is_correct = pred_class == true_class
+        pred_class = int(rex.data.target.classification)
+        true_class = int(y)
+        is_correct = pred_class == true_class
 
-    rex.calculate_responsibility()
-    rex.generate_explanation_object()
-    rex.extract_sufficient_explanation()
+        rex.calculate_responsibility()
+        rex.generate_explanation_object()
+        rex.extract_sufficient_explanation()
 
-    mask = rex.explanation.sufficiency_mask
-    size = torch.count_nonzero(mask).item() / mask.numel()
-    search.__exit__(None, None, None)
+        # explanation size: the share of the image the sufficient explanation keeps
+        mask = rex.explanation.sufficiency_mask
+        size = torch.count_nonzero(mask).item() / mask.numel()
     rex_seconds = time.perf_counter() - image_start
 
     # the model's confidence on the full image (eval mode: no randomness,
@@ -138,7 +141,7 @@ def _write_results(cfg: Config, image_rows, results_folder, epoch, timing):
     timing: dict with rex_s, confidence_s, total_s and workers.
     """
     idx = str(epoch)
-    run = Path(results_folder).parent.parent
+    run = run_of_results(results_folder)
 
     if cfg.profile == "timers":
         total = len(image_rows)
@@ -189,7 +192,7 @@ def _write_results(cfg: Config, image_rows, results_folder, epoch, timing):
     write_csv(rows, results_path(results_folder, epoch))
 
 
-def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, torch_profile=False):
+def measure(cfg: Config, model, data, results_folder, epoch, torch_profile=False):
     """Measure one checkpoint in this process; write its per-image and per-class
     CSVs into results_folder. (--rex-workers > 1 uses measure_parallel instead.)
 
@@ -197,8 +200,6 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, tor
     torch_profile and --profile torch, torch.profiler records its first images.
     """
     idx = str(epoch)
-    if n_samples is None:
-        n_samples = cfg.test_size
 
     if len(data) == 0:
         raise ValueError("Dataset is empty")
@@ -206,9 +207,9 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, tor
     seed_everything(cfg.rex_seed)
 
     device = get_device(cfg)
-    model.eval().to(device)
+    model.eval()  # load_model has already put it on device
 
-    loader = stratified_subset(data, n_samples, seed=cfg.data_seed)
+    loader = stratified_subset(data, cfg.test_size, seed=cfg.data_seed)
     rex, model_shape = _make_rex(cfg, model, device)
 
     # the measured images, in loader order, as indexes into the test set
@@ -218,7 +219,7 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, tor
     rex_seconds = confidence_seconds = 0.0
     measure_start = time.perf_counter()
 
-    run = Path(results_folder).parent.parent
+    run = run_of_results(results_folder)
     profiler = (maybe_torch_profiler(cfg, device, run, f"measure_epoch_{epoch:03d}", measure=True)
                 if torch_profile else maybe_torch_profiler(cfg, device, None, "measure"))
 
@@ -252,27 +253,29 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, tor
 _WORKER = {}
 
 
-def _worker_init(cfg: Config, n_samples):
-    import os
-
-    # split the CPU's threads between workers instead of each taking them all
-    torch.set_num_threads(max(1, (os.cpu_count() or 1) // max(1, cfg.rex_workers)))
+def _worker_init(cfg: Config, workers):
+    # split this job's cores between the workers, instead of each taking them all
+    torch.set_num_threads(max(1, allowed_cpus() // workers))
     mix_test = get_measure_mix(cfg)
     _WORKER["cfg"] = cfg
     # the same images, in the same order, as measure's stratified loader
-    _WORKER["images"] = stratified_subset(mix_test, n_samples, seed=cfg.data_seed).dataset
+    _WORKER["images"] = stratified_subset(mix_test, cfg.test_size, seed=cfg.data_seed).dataset
     _WORKER["checkpoint"] = None
 
 
-def _worker_explain(task):
+def _worker_image_count(_):
+    return len(_WORKER["images"])
 
+
+def _worker_explain(task):
+    """Explain the images at positions; returns (position, test-set index, row, rex_s, confidence_s)."""
     checkpoint, positions = task
     cfg = _WORKER["cfg"]
     device = get_device(cfg)
 
     if _WORKER["checkpoint"] != checkpoint:
         model = load_model(cfg, checkpoint)
-        model.eval().to(device)
+        model.eval()
         _WORKER["model"] = model
         _WORKER["rex"], _WORKER["model_shape"] = _make_rex(cfg, model, device)
         _WORKER["checkpoint"] = checkpoint
@@ -280,38 +283,37 @@ def _worker_explain(task):
     seed_everything(cfg.rex_seed)
     no_profiler = maybe_torch_profiler(cfg, device, None, "measure")
 
+    images = _WORKER["images"]
     out = []
     for pos in positions:
-        x, y = _WORKER["images"][pos]
+        x, y = images[pos]
         row, rex_s, confidence_s = _explain_one(
             cfg, _WORKER["model"], _WORKER["rex"], _WORKER["model_shape"], x, y, device, no_profiler)
-        out.append((pos, row, rex_s, confidence_s))
+        out.append((pos, images.indices[pos], row, rex_s, confidence_s))
     return out
 
 
-def start_rex_workers(cfg: Config, n_samples=None):
-    """A pool of cfg.rex_workers processes ready to measure. Use as a context manager."""
+def start_rex_workers(cfg: Config, workers):
+    """A pool of workers processes ready to measure. Use as a context manager."""
     import torch.multiprocessing as mp
 
-    if n_samples is None:
-        n_samples = cfg.test_size
     return mp.get_context("spawn").Pool(
-        cfg.rex_workers, initializer=_worker_init, initargs=(cfg, n_samples))
+        workers, initializer=_worker_init, initargs=(cfg, workers))
 
 
-def measure_parallel(cfg: Config, pool, checkpoint, data, results_folder, epoch, n_samples=None):
+def measure_parallel(cfg: Config, pool, workers, checkpoint, results_folder, epoch):
     """Like measure, with the images split across the pool's workers.
 
     Rows are put back in measure order, so the files match a one-process run.
+    Only the workers build the images; this process gets their test-set indices
+    back with the rows.
     """
-    if n_samples is None:
-        n_samples = cfg.test_size
     measure_start = time.perf_counter()
 
-    # image indices in measure order (the same subset the workers built)
-    image_indices = stratified_subset(data, n_samples, seed=cfg.data_seed).dataset.indices
-    positions = list(range(len(image_indices)))
-    workers = cfg.rex_workers
+    n_images = pool.map(_worker_image_count, [None])[0]  # every worker holds the same images
+    if n_images == 0:
+        raise ValueError("Dataset is empty")
+    positions = list(range(n_images))
     # interleaved, so every worker gets a similar mix of easy and hard images
     chunks = [positions[i::workers] for i in range(workers) if positions[i::workers]]
 
@@ -319,13 +321,13 @@ def measure_parallel(cfg: Config, pool, checkpoint, data, results_folder, epoch,
     done = sorted((item for part in parts for item in part), key=lambda item: item[0])
 
     idx = str(epoch)
-    image_rows = [{"idx": idx, "image": image_indices[pos], **row} for pos, row, _, _ in done]
+    image_rows = [{"idx": idx, "image": image, **row} for _, image, row, _, _ in done]
     _progress(image_rows)
 
     _write_results(cfg, image_rows, results_folder, epoch, {
         "workers": workers,
-        "rex_s": sum(item[2] for item in done),
-        "confidence_s": sum(item[3] for item in done),
+        "rex_s": sum(item[3] for item in done),
+        "confidence_s": sum(item[4] for item in done),
         "total_s": time.perf_counter() - measure_start,
     })
 
@@ -350,20 +352,21 @@ def measure_run(cfg: Config):
         print(f"Every checkpoint in {run} is already measured in {results.name}")
         return
 
-    # built once: the data seed fixes which images are in it, so every
-    # checkpoint is measured on the same images
-    mix_test = get_measure_mix(cfg)
-
-    if cfg.rex_workers > 1:
+    # no more workers than images: an idle worker would still build the data
+    workers = min(cfg.rex_workers, cfg.test_size)
+    if workers > 1:
         if cfg.profile == "torch":
             print("--profile torch: measure is not profiled with --rex-workers > 1 "
                   "(only training is); use --rex-workers 1 to profile measure")
-        # one pool for every checkpoint: workers build the images once
-        with start_rex_workers(cfg) as pool:
+        # one pool for every checkpoint: each worker builds the images once
+        with start_rex_workers(cfg, workers) as pool:
             for epoch, checkpoint in todo:
-                measure_parallel(cfg, pool, checkpoint, mix_test, results, epoch)
+                measure_parallel(cfg, pool, workers, checkpoint, results, epoch)
         return
 
+    # built once: the data seed fixes which images are in it, so every
+    # checkpoint is measured on the same images
+    mix_test = get_measure_mix(cfg)
     device = get_device(cfg)
     for i, (epoch, checkpoint) in enumerate(todo):
         model = load_model(cfg, checkpoint)

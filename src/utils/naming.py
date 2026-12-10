@@ -106,6 +106,16 @@ def results_dir(cfg: Config, run):
     return Path(run) / "results" / (cfg.results_name or default_results_name(cfg))
 
 
+def metrics_path(run):
+    """One JSON line per training epoch: losses, accuracies and learning rate."""
+    return Path(run) / "metrics.jsonl"
+
+
+def run_of_results(results):
+    """The train run a results folder belongs to: <run>/results/<name>."""
+    return Path(results).parent.parent
+
+
 def results_path(results, epoch):
     return Path(results) / f"per_class_epoch_{epoch:03d}.csv"
 
