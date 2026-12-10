@@ -160,7 +160,8 @@ class DatasetSpec:
 class DatasetEntry:
     spec: DatasetSpec
     build: Callable  # (cfg) -> (train_ds, test_ds)
-    # Config defaults for this dataset; flags given on the command line win
+    # Config defaults for this dataset, by setting name ("epochs.train", as the
+    # flags); flags given on the command line win
     preset: dict = field(default_factory=dict)
 
 
@@ -303,7 +304,7 @@ DATASETS = {
         spec=DatasetSpec(num_classes=10, channels=1, image_size=28,
                          mean=(0.0,), std=(1.0,), crop_padding=2, flip=False),
         build=build_mnist,
-        preset={"junk": "fashion", "model": "mnist_mlp", "pretrain_epochs": 3, "train_epochs": 10},
+        preset={"junk": "fashion", "model": "mnist_mlp", "epochs.pretrain": 3, "epochs.train": 10},
     ),
 }
 

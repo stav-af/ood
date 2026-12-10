@@ -31,7 +31,7 @@ Parquet support is **WIP**
 
 Flags go after the task name:
 
-`python3 main.py train --lr 1e-3 --train-epochs 10`
+`python3 main.py train --lr 1e-3 --epochs.train 10`
 
 To check the settings without running anything, add `--dry-run`. It prints the resolved config and the pretrain and train run folders:
 
@@ -60,15 +60,20 @@ A flag overrides one setting for one run. Anything you don't pass keeps its defa
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--model` | the dataset's preset (`vit_base_patch16_224` for CIFAR-100) | A name from the `MODELS` registry in `src/models.py` (`mnist_mlp`), or any timm model name |
-| `--pretrain-epochs` | `12` | Pretraining epochs |
-| `--train-epochs` | `60` | Train epochs (after pretraining) |
-| `--save-every` | `1` | Save a checkpoint every N train epochs |
-| `--lr` | `3e-4` | Learning rate, for both pretrain and train |
-| `--wd` | `0.05` | Weight decay, for both pretrain and train |
-| `--train-label-smoothing` | `0.1` | Label smoothing for the training loss, for both pretrain and train |
-| `--val-label-smoothing` | `0.01` | Label smoothing for the validation loss |
+| `--val-label-smoothing` | `0.01` | Label smoothing for the validation loss, in both phases |
 
-`--lr`, `--wd` and `--train-label-smoothing` each have `.pretrain` and `.train` versions that override them for one phase, for example `--lr.train 1e-3`. A train setting doesn't change which pretrain run is used.
+Every other training setting belongs to one phase, and its flag says which: `--X.pretrain` or `--X.train`.
+
+| Flag | Default (pretrain / train) | Meaning |
+| --- | --- | --- |
+| `--epochs.X` | `12` / `12` | Epochs |
+| `--seed.X` | `42` / `42` | Initialisation, shuffling, augmentation and dropout (see [Seeds](#seeds)) |
+| `--lr.X` | `3e-4` | Learning rate |
+| `--wd.X` | `0.05` | Weight decay |
+| `--label-smoothing.X` | `0.1` | Label smoothing for the training loss |
+| `--save-every.X` | not set / `1` | Save a checkpoint every N epochs. The last epoch is always saved, so not set means the last only |
+
+`--lr`, `--wd` and `--label-smoothing` also have a plain version that sets both phases. The phase version wins over it: `--lr 1e-3 --lr.pretrain 5e-4` gives pretrain `5e-4` and train `1e-3`. A train setting doesn't change which pretrain run is used.
 
 ### Precision
 
@@ -77,9 +82,9 @@ These set the number format for training and validation. They don't affect `meas
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--precision` | `auto` | `auto`, `fp32`, `bf16` or `fp16`, for both `pretrain` and `train` |
-| `--precision.pretrain` | same as `--precision` | Overrides `--precision` for pretraining |
-| `--precision.train` | same as `--precision` | Overrides `--precision` for the train run |
+| `--precision.pretrain` / `.train` | same as `--precision` | For one phase |
 | `--gradient-scaling` / `--no-gradient-scaling` | on only for `fp16` | Forces gradient scaling on or off in both phases |
+| `--gradient-scaling.pretrain` / `.train` (and `--no-...`) | same as above | For one phase |
 
 `auto` means `fp16` on a CUDA GPU and `fp32` otherwise. Turning scaling off with `fp16` risks small gradients becoming zero.
 
@@ -108,15 +113,14 @@ Profiling doesn't change results. See [Profiling](#profiling-1) below.
 
 | Flag | Default | Controls |
 | --- | --- | --- |
-| `--seed` | not set | Sets all four seeds below |
-| `--data-seed` | `0` | Which images are mixed and measured |
-| `--pretrain-seed` | `42` | Pretraining's initialisation, shuffling, augmentation and dropout |
-| `--train-seed` | `42` | The same for the train run |
+| `--data-seed` | `0` | Which junk images the train run mixes in, and which images `measure` explains |
+| `--seed.pretrain` | `42` | Pretraining's initialisation, shuffling, augmentation and dropout |
+| `--seed.train` | `42` | The same for the train run |
 | `--rex-seed` | `0` | ReX's explanation search |
 
-A specific flag wins over `--seed`. For example, to repeat the train run with a new seed from the same pretrained model, the same images and the same ReX seed:
+Each seed is set on its own; there is no flag that sets them all. For example, to repeat the train run with a new seed from the same pretrained model, the same images and the same ReX seed:
 
-`python3 main.py all --train-seed 1`
+`python3 main.py all --seed.train 1`
 
 Seeds must be from 0 to 2**32 - 1. `--dry-run` shows the seeds in use. Each task seeds itself, so running tasks one at a time uses the same seeds as `all`.
 
@@ -144,7 +148,7 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--run-name` | built from the junk source, fraction and seeds, e.g. `imagenet0.2-d0-t42` | The train run, inside the pretrain run, that `train` writes and `measure` reads |
 | `--overwrite` | off | Replace a run that has different settings, or rerun a finished one. With `measure`, replace the results folder and measure every checkpoint again |
 
-Default train run names start with the junk source and fraction (`imagenet0.2`), or `none` for the control arm. `s` is used when the data and train seeds are equal (`--seed 7` gives `imagenet0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
+Default train run names start with the junk source and fraction (`imagenet0.2`), or `none` for the control arm. `s` is used when the data and train seeds are equal (`--data-seed 7 --seed.train 7` gives `imagenet0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
 
 ### Datasets and junk
 
@@ -164,7 +168,7 @@ A dataset can also have a **preset**: defaults used whenever that dataset is cho
 | Dataset | Spec | Preset |
 | --- | --- | --- |
 | `cifar100` | 100 classes (junk = 100), 3 × 224 × 224, ImageNet normalisation, random crop (padding 8) and flips | none (the `Config` defaults) |
-| `mnist` | 10 classes (junk = 10), 1 × 28 × 28, **unnormalised**, random crop (padding 2), no flips | `--junk fashion --model mnist_mlp --pretrain-epochs 3 --train-epochs 10` |
+| `mnist` | 10 classes (junk = 10), 1 × 28 × 28, **unnormalised**, random crop (padding 2), no flips | `--junk fashion --model mnist_mlp --epochs.pretrain 3 --epochs.train 10` |
 
 MNIST is unnormalised so that ReX's mask value `0` is black: hiding a pixel erases ink. `--norm-mean 0.1307 --norm-std 0.3081` normalises it instead (as on the `mnist_michaela` branch), and `--rex-mask-value -0.4242` then keeps hidden pixels black.
 
@@ -204,11 +208,11 @@ runs/<dataset>/<model>/
     imagenet0.2-d0-t42/                 same train settings, different pretrain
 ```
 
-- `config.json` is written when the run starts. `settings` holds what changes the trained model: model, image size, normalisation, batch size, pretrain and train epochs, lr, weight decay, label smoothing, precision (resolved, so `auto` is stored as `fp16` or `fp32`), seeds, and for a train run the junk fraction and junk label. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every`. A train run also stores `init_from` and a copy of its pretrain run's `config.json`.
+- `config.json` is written when the run starts. `settings` holds what changes the trained model, under the same names as the flags (`"lr.train"`): model, image size, normalisation, batch size, and the run's own phase settings (epochs, seed, lr, weight decay, label smoothing, precision resolved so `auto` is stored as `fp16` or `fp32`); a train run adds the junk source and fraction, junk label and data seed. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every.X`. A train run also stores `init_from` and a copy of its pretrain run's `config.json`.
 - `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line, `JOB_ID`, host, device and torch version.
-- The last epoch is always saved. `--save-every` adds checkpoints in between. A pretrain run saves only its last epoch.
+- The last epoch is always saved. `--save-every.X` adds checkpoints in between. By default a pretrain run saves only its last epoch, and a train run every epoch.
 - `measure` measures every checkpoint in `checkpoints/`, including 0, and writes two files per checkpoint into the results folder (see [Results files](#results-files)). Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
-- Each set of measure settings gets its own results folder, so one run can be measured several ways. `measure.json` holds `settings` (number of samples, ReX threshold, ReX seed, mask value, and with `--junk-measure` the measure junk and fraction), which are compared, and `recorded` (ReX batch size, ReX version, device), which aren't.
+- Each set of measure settings gets its own results folder, so one run can be measured several ways. `measure.json` holds `settings` (measure junk and fraction, data seed, number of samples, ReX threshold, ReX seed, mask value), which are compared, and `recorded` (ReX batch size, ReX version, device), which aren't.
 - If the results folder exists with different `settings`, `measure` stops and lists them. Use `--results-name` for a new folder, or `--overwrite` to replace it.
 - Checkpoints that already have both results files are skipped, so running `measure` again continues where it stopped. If every checkpoint is done, no data is loaded. `--overwrite` deletes the results folder and measures every checkpoint again.
 - `python3 -m src.analysis.visualize` reads every results folder under `runs/` (`--results-dir`) and writes plots to `visualizations/` (`--out-dir`):
@@ -270,12 +274,13 @@ Every field of `Config` (`src/config.py`) is declared with `setting(default, ...
 
 | Tag | Meaning | Example |
 | --- | --- | --- |
-| `phase=FULL_TRAIN`, `PRETRAIN`, `TRAIN` or `MEASURE` | Changes those runs' results: compared, and a run with a different value isn't reused | `lr: float = setting(3e-4, phase=FULL_TRAIN)` |
+| `phase=FULL_TRAIN`, `PRETRAIN`, `TRAIN` or `MEASURE` | Changes those runs' results: compared, and a run with a different value isn't reused | `batch_size: int = setting(64, phase=FULL_TRAIN)` |
 | `recorded=...` | Saved in `config.json` or `measure.json`, not compared | `num_workers: int = setting(8, recorded=FULL_TRAIN)` |
-| `derived="..."` | Turned into a compared value by code, which the text names | seeds, precision, the `.pretrain`/`.train` overrides |
+| `phase=OWN` / `recorded=OWN` | Only inside `PhaseConfig`: the same, for the run of the block's own phase | `lr: float = setting(3e-4, phase=OWN)` |
+| `derived="..."` | Turned into a compared value by code, which the text names | none left; precision is tagged `OWN` but compared resolved |
 | none | Speed or naming only | `rex_workers: int = setting(1)` |
 
-A field declared without `setting(...)` stops the program at start-up, so a new setting can't be left out of the check by accident. A tag holds a tuple: `PRETRAIN = ("pretrain",)` needs its trailing comma, since `("pretrain")` is a string and `"train" in "pretrain"` is true. Then add its flag in `_config_flags` in `src/cli.py`, with `dest` set to the field's name (argparse derives it from the flag, so `--train-epochs` gives `train_epochs`). A flag whose `dest` isn't a `Config` field also stops the program at start-up, since nothing would ever read it. Give it a value check from the same file (`positive_int`, `fraction`, `positive_float`, …) so a bad value fails at once with a clear message.
+A field declared without `setting(...)` stops the program at start-up, so a new setting can't be left out of the check by accident. A tag holds a tuple: `PRETRAIN = ("pretrain",)` needs its trailing comma, since `("pretrain")` is a string and `"train" in "pretrain"` is true. A per-phase setting goes in `PhaseConfig`, tagged `OWN`, and gets its `--X.pretrain`/`--X.train` flags from one entry in `PHASE_FLAGS` in `src/cli.py` (add it to `SHARED` too for a plain `--X`). Any other setting goes in `Config` and gets its flag in `_config_flags`, with `dest` set to the setting's name (argparse derives it from the flag: `--batch-size` gives `batch_size`, `--epochs.train` gives `epochs.train`). A flag whose `dest` isn't a setting name also stops the program at start-up, since nothing would ever read it. Give it a value check from the same file (`positive_int`, `fraction`, `positive_float`, …) so a bad value fails at once with a clear message.
 
 ## Running experiments
 
@@ -301,11 +306,11 @@ Change only train settings and the same pretrain run is reused. Each train run g
 
 ```bash
 python3 main.py all --junk-fraction 0.5   # → pretrain-e12-s42/imagenet0.5-d0-t42/
-python3 main.py all --train-seed 1        # → pretrain-e12-s42/imagenet0.2-d0-t1/
-python3 main.py all --train-seed 2        # → pretrain-e12-s42/imagenet0.2-d0-t2/
+python3 main.py all --seed.train 1        # → pretrain-e12-s42/imagenet0.2-d0-t1/
+python3 main.py all --seed.train 2        # → pretrain-e12-s42/imagenet0.2-d0-t2/
 ```
 
-Train settings are `--junk-fraction`, `--train-epochs`, `--train-seed`, `--data-seed`, `--precision.train`, and the `.train` versions of `--lr`, `--wd` and `--train-label-smoothing`. `--lr` without `.train` changes both phases, so it needs a new pretrain.
+Train settings are `--junk`, `--junk-fraction`, `--data-seed` and every `--X.train` flag. A plain `--lr`, `--wd`, `--label-smoothing`, `--precision` or `--gradient-scaling` changes both phases, so it needs a new pretrain.
 
 ### The control arm (no junk)
 
@@ -328,8 +333,8 @@ python3 main.py all --dataset mnist --junk none --junk-measure fashion
 Change a pretrain setting and a new pretrain run is made, with its own train runs inside it:
 
 ```bash
-python3 main.py all --pretrain-epochs 30   # → pretrain-e30-s42/imagenet0.2-d0-t42/
-python3 main.py all --pretrain-seed 7      # → pretrain-e12-s7/imagenet0.2-d0-t42/
+python3 main.py all --epochs.pretrain 30   # → pretrain-e30-s42/imagenet0.2-d0-t42/
+python3 main.py all --seed.pretrain 7      # → pretrain-e12-s7/imagenet0.2-d0-t42/
 ```
 
 Pretrain settings that aren't in the folder name, such as `--lr.pretrain` or `--precision.pretrain`, need a new folder name, because the existing pretrain run will refuse them:

@@ -23,7 +23,7 @@ def main(cfg: Config, task):
     match task:
         case "pretrain":
             run = pretrain_run_dir(cfg)
-            if start_run(run, cfg, "pretrain", final_epoch=cfg.pretrain_epochs):
+            if start_run(run, cfg, "pretrain", final_epoch=cfg.pretrain.epochs):
                 print(f"Reusing the finished pretrain run {run}")
             else:
                 pretrain(cfg)
@@ -31,7 +31,7 @@ def main(cfg: Config, task):
             pretrained = pretrain_run_dir(cfg)
             latest_checkpoint(pretrained)  # fail now if there is nothing to start from
             run = run_dir(cfg)
-            if start_run(run, cfg, "train", final_epoch=cfg.train_epochs, init_from=pretrained):
+            if start_run(run, cfg, "train", final_epoch=cfg.train.epochs, init_from=pretrained):
                 print(f"Reusing the finished train run {run}")
             else:
                 train(cfg)

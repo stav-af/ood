@@ -1,18 +1,18 @@
 """The command line: flags, their value checks, and building the Config.
 
-Every flag's dest is the name of a Config field; build_config copies the flags
-given onto the defaults and the dataset's preset. A flag whose dest isn't a
-Config field would be accepted and silently ignored, so _check_dests refuses it.
+Every flag's dest is a setting name: a Config field ("model"), or a field of
+one phase's block ("lr.train", from --lr.train). build_config applies the flags
+given on top of the defaults and the dataset's preset. A flag whose dest isn't
+a setting name would be accepted and silently ignored, so _check_dests refuses it.
 """
 import argparse
 import math
-from dataclasses import asdict, fields, replace
+from dataclasses import asdict
 
-from src.config import Config
+from src.config import PHASES, Config, apply_overrides, setting_names
 from src.data import DATASETS, JUNK, resolve_config
 from src.utils.device import DEVICES, get_device
 from src.utils.naming import pretrain_run_dir, results_dir, run_dir
-from src.utils.phase import PHASES, for_phase
 from src.utils.precision import PRECISIONS, resolve_precision
 from src.utils.profiling import PROFILE_MODES
 
@@ -67,6 +67,28 @@ def seed_value(text):
     return value
 
 
+# The per-phase flags, --X.pretrain and --X.train (dashes for underscores),
+# with their value checks. Each sets the field of the same name in that phase's
+# block (PhaseConfig in src/config.py).
+PHASE_FLAGS = {
+    "epochs": {"type": positive_int},
+    "seed": {"type": seed_value},
+    "lr": {"type": positive_float},
+    "wd": {"type": non_negative_float},
+    "label-smoothing": {"type": fraction},
+    "precision": {"choices": PRECISIONS},
+    "gradient-scaling": {"action": argparse.BooleanOptionalAction},  # default: on only for fp16
+    "save-every": {"type": positive_int},
+}
+
+# Those that also have a plain --X, which sets both phases
+SHARED = ("lr", "wd", "label-smoothing", "precision", "gradient-scaling")
+
+
+def _shared_dest(name):
+    return name.replace("-", "_")
+
+
 def _config_flags():
     """Flags shared by every task. Each dest is the name of a Config field.
 
@@ -96,45 +118,23 @@ def _config_flags():
                       help="share of the mixed set that is OOD (with --junk none: of measure's "
                            "--junk-measure mix only)")
 
-    training = flags.add_argument_group("training")
-    training.add_argument("--model", help="timm model name")
-    training.add_argument("--pretrain-epochs", type=positive_int)
-    training.add_argument("--train-epochs", type=positive_int, help="train epochs (after pretraining)")
-    training.add_argument("--save-every", type=positive_int,
-                          help="save a checkpoint every N train epochs")
-    training.add_argument("--lr", type=positive_float, help="learning rate, for both pretrain and train")
-    training.add_argument("--wd", type=non_negative_float, help="weight decay, for both pretrain and train")
-    training.add_argument("--train-label-smoothing", type=fraction,
-                          help="label smoothing of the training loss, for both pretrain and train")
-    training.add_argument("--val-label-smoothing", type=fraction)
-    for name, kind in (("lr", positive_float), ("wd", non_negative_float),
-                       ("train-label-smoothing", fraction)):
-        for phase in PHASES:
-            training.add_argument(f"--{name}.{phase}",
-                                  dest=f"{name.replace('-', '_')}_{phase}", type=kind,
-                                  help=f"overrides --{name} for {phase}")
-
-    precision = flags.add_argument_group(
-        "precision", "number format for training and validation (not measure)"
+    training = flags.add_argument_group(
+        "training", "--X.pretrain and --X.train set X for one phase; where there is "
+                    "a plain --X, it sets both, and --X.phase wins over it"
     )
-    precision.add_argument("--precision", choices=PRECISIONS,
-                           help="for both pretrain and train")
-    precision.add_argument("--precision.pretrain", dest="precision_pretrain",
-                           choices=PRECISIONS, help="overrides --precision for pretrain")
-    precision.add_argument("--precision.train", dest="precision_train",
-                           choices=PRECISIONS, help="overrides --precision for train")
-    precision.add_argument("--gradient-scaling", action=argparse.BooleanOptionalAction,
-                           help="force scaling on or off (default: on only for fp16)")
+    training.add_argument("--model", help="timm model name")
+    training.add_argument("--val-label-smoothing", type=fraction)
+    for name, extra in PHASE_FLAGS.items():
+        if name in SHARED:
+            training.add_argument(f"--{name}", **extra, help="for both pretrain and train")
+        for phase in PHASES:
+            # argparse makes the dest from the flag: --label-smoothing.train gives
+            # label_smoothing.train, the setting's name
+            training.add_argument(f"--{name}.{phase}", **extra, help=f"for {phase}")
 
-    seeds = flags.add_argument_group("seeds")
-    seeds.add_argument("--seed", type=seed_value,
-                       help="sets the data, pretrain, train and rex seeds")
+    seeds = flags.add_argument_group("seeds", "each phase's own seed is --seed.pretrain / --seed.train")
     seeds.add_argument("--data-seed", type=seed_value,
-                       help="which images are mixed and measured (default: 0)")
-    seeds.add_argument("--pretrain-seed", type=seed_value,
-                       help="pretraining's init, shuffling, augmentation, dropout (default: 42)")
-    seeds.add_argument("--train-seed", type=seed_value,
-                       help="the same for the train run (default: 42)")
+                       help="which junk images are mixed in, and which images measure explains (default: 0)")
     seeds.add_argument("--rex-seed", type=seed_value,
                        help="ReX's explanation search (default: 0)")
 
@@ -191,31 +191,34 @@ _NOT_CONFIG = {"help", "dry_run"}
 
 
 def _check_dests(flags):
-    """Refuse a flag whose dest isn't a Config field: build_config would never read it."""
-    names = {f.name for f in fields(Config)}
+    """Refuse a flag whose dest isn't a setting name: build_config would never read it."""
+    names = setting_names() | {_shared_dest(name) for name in SHARED}
     stray = [action.dest for action in flags._actions
              if action.dest not in names and action.dest not in _NOT_CONFIG]
     if stray:
-        raise TypeError(f"flags with no Config field to set: {', '.join(stray)}. "
-                        "Each flag's dest must be the name of a Config field")
+        raise TypeError(f"flags with no setting to set: {', '.join(stray)}. Each flag's dest "
+                        "must be a setting name: a Config field, or field.phase")
 
 
 def build_config(args):
-    overrides = {
-        f.name: getattr(args, f.name)
-        for f in fields(Config)
-        if getattr(args, f.name, None) is not None
-    }
-    # lists from nargs="+" become tuples, like the Config defaults
-    overrides = {name: tuple(value) if isinstance(value, list) else value
-                 for name, value in overrides.items()}
-    # defaults, then the dataset's preset (e.g. mnist: MLP, FashionMNIST junk),
-    # then the flags given, which always win
-    dataset = overrides.get("dataset", Config().dataset)
-    cfg = replace(Config(), **DATASETS[dataset].preset)
+    """The Config from, in order: defaults, the dataset's preset, the shared
+    flags given (--lr), then the rest of the flags given (--lr.train wins)."""
+    # flags given, by setting name; lists from nargs="+" become tuples, like the defaults
+    given = {name: tuple(value) if isinstance(value, list) else value
+             for name, value in vars(args).items()
+             if value is not None and name not in _NOT_CONFIG and name != "task"}
+    shared = {}
+    for name in map(_shared_dest, SHARED):
+        if name in given:
+            value = given.pop(name)
+            shared.update({f"{name}.{phase}": value for phase in PHASES})
+
+    dataset = given.get("dataset", Config().dataset)
+    cfg = apply_overrides(Config(), DATASETS[dataset].preset)
+    cfg = apply_overrides(apply_overrides(cfg, shared), given)
     # fills the settings the dataset decides (classes, junk label, image size,
-    # normalisation) and rejects unknown or incompatible dataset/junk names
-    return resolve_config(replace(cfg, **overrides))
+    # normalisation, measure's junk) and rejects unknown or incompatible dataset/junk names
+    return resolve_config(cfg)
 
 
 def print_dry_run(cfg: Config, task):
@@ -226,11 +229,12 @@ def print_dry_run(cfg: Config, task):
           f"train {cfg.train.seed}, rex {cfg.rex_seed}")
     device = get_device(cfg)
     for phase in PHASES:
-        phase_cfg = for_phase(cfg, phase)
-        name, scaling = resolve_precision(phase_cfg, device)
-        print(f"{phase} on {device}: precision {name}, "
-              f"gradient scaling {'on' if scaling else 'off'}, lr {phase_cfg.lr}, "
-              f"wd {phase_cfg.wd}, label smoothing {phase_cfg.train_label_smoothing}")
+        block = getattr(cfg, phase)
+        name, scaling = resolve_precision(block, device)
+        print(f"{phase} on {device}: {block.epochs} epochs, precision {name}, "
+              f"gradient scaling {'on' if scaling else 'off'}, lr {block.lr}, "
+              f"wd {block.wd}, label smoothing {block.label_smoothing}, "
+              f"save every {block.save_every or 'last only'}")
     print(f"pretrain run: {pretrain_run_dir(cfg)}")
     print(f"train run: {run_dir(cfg)}")
     print(f"results: {results_dir(cfg, run_dir(cfg))}")

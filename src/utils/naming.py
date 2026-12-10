@@ -38,7 +38,7 @@ def _seed_part(seeds):
 
 def default_pretrain_name(cfg: Config):
     # pretraining never sees junk, so the junk settings are not in the name
-    return f"pretrain-e{cfg.pretrain_epochs}-s{cfg.pretrain.seed}"
+    return f"pretrain-e{cfg.pretrain.epochs}-s{cfg.pretrain.seed}"
 
 
 def default_run_name(cfg: Config):

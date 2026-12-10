@@ -30,15 +30,22 @@ PHASES = ("pretrain", "train")
 
 @dataclass(frozen=True)
 class PhaseConfig:
+    """The settings of one phase: Config.pretrain or Config.train.
+
+    Flags and config.json name them field.phase, e.g. --lr.train and "lr.train".
+    """
     epochs: int = setting(3, phase=OWN)
+    # initialisation, shuffling, augmentation and dropout
     seed: int = setting(42, phase=OWN)
     lr: float = setting(3e-4, phase=OWN)
     wd: float = setting(0.05, phase=OWN)
-    label_smoothing: float = setting(0.1, phase=OWN)
+    label_smoothing: float = setting(0.1, phase=OWN)  # of the training loss
+    # training and validation, not measure. Compared resolved: "auto" is fp16
+    # on one machine and fp32 on another (resolve_precision in src/utils/precision.py)
     precision: str = setting("auto", phase=OWN)
-    gradient_scaling: bool | None = setting(None, phase=OWN)
+    gradient_scaling: bool | None = setting(None, phase=OWN)  # None: on only for fp16
+    # a checkpoint every N epochs; the last is always saved, so None: the last only
     save_every: int | None = setting(None, recorded=OWN)
-    
 
 
 @dataclass(frozen=True)
@@ -61,19 +68,13 @@ class Config:
     norm_mean: tuple[float, ...] | None = setting(None, phase=FULL_TRAIN)  # normalisation the data is loaded with
     norm_std: tuple[float, ...] | None = setting(None, phase=FULL_TRAIN)
 
-    #training
+    # share of a mix that is junk: the train run's mix, and measure's
     ood_mix: float = setting(0.2, phase=TRAIN+MEASURE)
-    
-    val_label_smoothing: float = setting(0.01, recorded=FULL_TRAIN)
 
-    # per-phase overrides of lr, wd and train_label_smoothing
-    # (None: use the shared value above)
-
-    # precision (training and validation, not measure); compared resolved,
-    # because "auto" means fp16 on one machine and fp32 on another
-
+    # training: each phase's own settings, then those both phases share
     pretrain: PhaseConfig = setting(PhaseConfig(epochs=12, save_every=None))
     train: PhaseConfig = setting(PhaseConfig(epochs=12, save_every=1))
+    val_label_smoothing: float = setting(0.01, recorded=FULL_TRAIN)
 
     # model
     model: str = setting("vit_base_patch16_224", phase=FULL_TRAIN)
@@ -145,13 +146,27 @@ for _cls in (Config, PhaseConfig):
         if _cls is Config and "own" in _runs:
             raise TypeError(f"{_name} is tagged OWN, which only means something inside PhaseConfig")
 
+
+# Settings have one name everywhere outside the code: flags, presets,
+# config.json and error messages all say "lr.train" for cfg.train.lr. These two
+# functions are the only place that turns one into the other.
+
 def get_setting(cfg: Config, name):
+    """cfg's value for a setting name: "lr.train" -> cfg.train.lr, "model" -> cfg.model."""
     field_name, _, phase = name.partition(".")
-    return getattr(getattr(cfg,phase) if phase else cfg, field_name)
+    return getattr(getattr(cfg, phase) if phase else cfg, field_name)
+
 
 def apply_overrides(cfg: Config, overrides):
+    """cfg with each {name: value} set, e.g. {"model": ..., "lr.train": 1e-3}."""
     top, blocks = {}, {phase: {} for phase in PHASES}
-    for name , value in overrides.items():
+    for name, value in overrides.items():
         field_name, _, phase = name.partition(".")
         (blocks[phase] if phase else top)[field_name] = value
-    return replace(cfg, **top, **{p: replace(getattr(cfg,p), **v) for p, v in blocks.items()})
+    return replace(cfg, **top, **{p: replace(getattr(cfg, p), **v) for p, v in blocks.items()})
+
+
+def setting_names():
+    """Every setting name a flag or preset can set: top-level fields and field.phase."""
+    top = [f.name for f in fields(Config) if f.name not in PHASES]
+    return set(top) | {f"{f.name}.{p}" for f in fields(PhaseConfig) for p in PHASES}
