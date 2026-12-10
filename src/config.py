@@ -94,8 +94,8 @@ class Config:
     init_from: str | None = setting(None)
     overwrite: bool = setting(False)  # replace a run that has different settings, or force a rerun
 
-    # seeds (None: see get_seed in src/utils/seed.py)
-    data_speed: int = setting(0, phase=TRAIN+MEASURE)
+    # seeds
+    data_seed: int = setting(0, phase=TRAIN+MEASURE)
     rex_seed: int = setting(0, phase=MEASURE)
 
     # measure (ReX)
