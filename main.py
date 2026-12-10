@@ -4,17 +4,22 @@ import os
 import torch
 import torch.multiprocessing
 
-from src.utils.load import load_model
-from src.train import pretrain, train
-from src.analysis.evaluate import measure
+from src.utils.load import init_model
+from src.train import _train
 from src.config import Config
-from src.data import get_mixed_dataset
+from src.data import filter_func_factory, ClassFilteredDataLoader, RelabelledDataLoader, get_base
 
 
-# avoid overloading filedescriptor count
 torch.multiprocessing.set_sharing_strategy('file_system')
 
 cfg = Config()
+
+CLASS_COUNT = 106
+HOLDOUT_COUNT = 10
+TRAIN_CLASS_COUNT = 96
+SPLITS = 2
+
+N = TRAIN_CLASS_COUNT - TRAIN_CLASS_COUNT // SPLITS
 
 def main(task):
     job_id = os.environ.get("JOB_ID", "local")
@@ -22,27 +27,28 @@ def main(task):
 
     os.makedirs(f"models/{cfg.model}", exist_ok=True)
 
+    filter_funcs = filter_func_factory(SPLITS)
     match task:
-        case "pretrain": pretrain()
-        case "train": train()
-        case "measure":
-            for i in range(cfg.epochs):
-                _, mix_test = get_mixed_dataset()
-                
-                model = load_model(epoch=i)
-                measure(model, mix_test, idx=str(i))
+        case "pretrain":
+            base_train, base_test = get_base()
+            models = []
+            for i, f in enumerate(filter_funcs):
+                model = init_model()
 
-                del model
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-        case "all":
-            for t in [
-                "pretrain",
-                "train",
-                "measure"
-            ]:
-                main(t)
+                # Stage 1: Learn ID classification
+                train = ClassFilteredDataLoader(base_train, f, N)
+                test = ClassFilteredDataLoader(base_test, f, N)
 
+                _train(model, train, test, 60)
+
+                # Stage 2: Learn surrogate OOD classification
+                train = RelabelledDataLoader(base_train, f, N)
+                test = RelabelledDataLoader(base_test, f, N)
+
+                _train(model, train, test, cfg.epochs)
+
+                models.append(model)
+                torch.save(model.state_dict(), f"models/{cfg.model}/model_{i}.pt")
 
 if __name__ == "__main__":
     main(sys.argv[1])

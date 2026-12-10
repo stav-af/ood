@@ -6,7 +6,7 @@ from torch.utils.data import DataLoader
 import timm
 from tqdm import tqdm
 
-from src.data import get_base, get_mixed_dataset
+# from src.data import get_base, get_mixed_dataset
 from src.utils.naming import model_location, pretrained_model_location
 from src.utils.load import load_model
 
@@ -93,18 +93,18 @@ def _launch_train(train, test, model=None, epochs=cfg.epochs, save_every=cfg.sav
     return model
 
 
-def pretrain():
-    base_train, base_test = get_base()
+# def pretrain():
+#     base_train, base_test = get_base()
     
-    model = _launch_train(base_train, base_test, epochs=12, save_every=None)
-    torch.save(model.state_dict(), pretrained_model_location())
+#     model = _launch_train(base_train, base_test, epochs=12, save_every=None)
+#     torch.save(model.state_dict(), pretrained_model_location())
 
-    return model
+#     return model
 
 
-def train():
-    mix_train, mix_test = get_mixed_dataset()
+# def train():
+#     mix_train, mix_test = get_mixed_dataset()
 
-    model = _launch_train(mix_train, mix_test, model=load_model())
-    return model
+#     model = _launch_train(mix_train, mix_test, model=load_model())
+#     return model
 

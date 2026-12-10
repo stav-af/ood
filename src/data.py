@@ -1,3 +1,4 @@
+import os
 import torch
 import os
 
@@ -30,7 +31,7 @@ class FilterByFunc(Dataset):
         ]
 
     def __len__(self):
-        return len(self.keep_indices)
+        return len(self.loader)
 
     def __getitem__(self, idx):
         return self.base_ds[self.keep_indices[idx]]
@@ -73,7 +74,15 @@ def get_marine(root, test_ratio=0.2):
         generator=torch.Generator().manual_seed(42),
     )
 
-    return train_ds, test_ds
+    return (DataLoader(
+        train_ds,
+        **dataloader_kwargs,
+    ),
+    DataLoader(
+        test_ds,
+        **{**dataloader_kwargs, "shuffle": False},
+    ))
+
 
 def get_ood(root="./data", discriminator_func=None):
     train_ds, test_ds = get_marine(root, test_ratio=0.2)
