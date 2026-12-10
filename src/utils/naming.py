@@ -95,6 +95,11 @@ def latest_checkpoint(run):
 
 def default_results_name(cfg: Config):
     name = f"n{cfg.test_size}-t{cfg.rex_threshold:g}-r{cfg.rex_seed}"
+    # every compared measure setting must change the name, or a new value would
+    # hit the results guard instead of getting its own folder. The mask value is
+    # left out at its default (0), so those names stay as they were.
+    if cfg.rex_mask_value != 0:
+        name += f"-m{cfg.rex_mask_value:g}"
     # measured on another junk mix than the run trained on (--junk-measure)
     if cfg.junk_measure != cfg.junk:
         name += f"-{_mix_name(cfg.junk_measure, cfg)}"

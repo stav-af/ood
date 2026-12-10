@@ -9,9 +9,9 @@ from src.models import build_model
 from tqdm import tqdm
 
 from src.data import get_base, get_train_mix
-from src.utils.naming import checkpoint_path, latest_checkpoint, pretrain_run_dir, run_dir
+from src.utils.naming import checkpoint_path, latest_checkpoint, metrics_path, pretrain_run_dir, run_dir
 from src.utils.runs import copy_checkpoint, save_checkpoint
-from src.utils.profiling import EpochTimer, maybe_torch_profiler
+from src.utils.profiling import EpochTimer, append_jsonl, maybe_torch_profiler
 from src.utils.load import load_model
 from src.utils.device import get_device
 from src.utils.precision import autocast, resolve_precision
@@ -20,7 +20,8 @@ from src.utils.seed import seed_everything
 from src.config import Config
 
 
-def evaluate(cfg: Config, model, test_loader, *, device, precision, criterion=None):
+def validate(cfg: Config, model, test_loader, *, device, precision, criterion=None):
+    """(loss, accuracy) on test_loader, in eval mode: the validation numbers of an epoch."""
     if criterion is None:
         criterion = nn.CrossEntropyLoss(label_smoothing=cfg.val_label_smoothing)
 
@@ -36,7 +37,6 @@ def evaluate(cfg: Config, model, test_loader, *, device, precision, criterion=No
             correct += (pred == y).sum().item()
             total += y.size(0)
     return loss_sum / total, correct / total
-
 
 
 def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, *, phase, run=None):
@@ -65,6 +65,9 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
             pbar = tqdm(train_loader, desc=f"epoch {epoch}/{epochs}", dynamic_ncols=True)
             running_loss = 0.0
             n = 0
+            # kept on the device, so counting it doesn't wait for the GPU every step
+            train_correct = torch.zeros((), dtype=torch.long, device=device)
+            epoch_lr = optimizer.param_groups[0]["lr"]
             timer.start_epoch()
 
             for x, y in pbar:
@@ -84,19 +87,27 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
                     scaler.update()
 
                 running_loss += loss.item() * y.size(0)
+                train_correct += (logits.detach().argmax(dim=1) == y).sum()
                 n += y.size(0)
                 pbar.set_postfix(loss=running_loss / n, lr=optimizer.param_groups[0]["lr"])
                 timer.step_done(y.size(0))
                 profiler.step()
 
-                # skip for tests
-                # break
-
             scheduler.step()
             eval_start = time.perf_counter()
-            val_loss, val_acc = evaluate(cfg, model, test_loader, device=device, precision=precision)
-            print(f"  val_loss={val_loss:.4f}  val_acc={val_acc*100:.2f}%")
+            val_loss, val_acc = validate(cfg, model, test_loader, device=device, precision=precision)
+            train_acc = train_correct.item() / n
+            print(f"  train_loss={running_loss / n:.4f}  train_acc={train_acc*100:.2f}%  "
+                  f"val_loss={val_loss:.4f}  val_acc={val_acc*100:.2f}%")
             timer.end_epoch(epoch, time.perf_counter() - eval_start)
+            if run is not None:
+                append_jsonl(metrics_path(run), {
+                    "phase": phase, "epoch": epoch, "lr": epoch_lr,
+                    # over the epoch's training batches, as they were trained on:
+                    # augmented, in train mode (dropout), while the weights moved
+                    "train_loss": running_loss / n, "train_acc_running": train_acc,
+                    "val_loss": val_loss, "val_acc": val_acc,
+                })
 
             # the last epoch is always saved; save_every=None saves only the last
             last = epoch == epochs
