@@ -167,7 +167,7 @@ if __name__ == "__main__":
 
     print("loading model")
     model = build_model(cfg)
-    state = torch.load(args.checkpoint, map_location = "cpu", weights_only=False)
+    state = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     
     print("sending model to device")
     model.load_state_dict(state)

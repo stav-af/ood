@@ -2,13 +2,14 @@
 
 The flags and how they become a Config are in src/cli.py.
 """
+import torch
 import torch.multiprocessing
 
 from src.analysis.evaluate import measure_run
 from src.cli import build_config, parse_args, print_dry_run
 from src.config import Config
 from src.train import pretrain, train
-from src.utils.device import get_device
+from src.utils.device import allowed_cpus, get_device
 from src.utils.naming import latest_checkpoint, pretrain_run_dir, run_dir
 from src.utils.runs import RunMismatch, start_run
 
@@ -19,6 +20,8 @@ torch.multiprocessing.set_sharing_strategy('file_system')
 
 def main(cfg: Config, task):
     get_device(cfg)  # fail now, before any data is loaded
+    # one thread per core this job may use (under SLURM, its allocation, not the node)
+    torch.set_num_threads(allowed_cpus())
 
     match task:
         case "pretrain":
