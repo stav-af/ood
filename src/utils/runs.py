@@ -11,29 +11,25 @@ from pathlib import Path
 
 import torch
 
-from src.config import Config, tagged
+from src.config import PHASES, Config, get_setting, tagged
 from src.utils.device import get_device
 from src.utils.naming import checkpoint_path
-from src.utils.phase import for_phase
 from src.utils.precision import resolve_precision
-from src.utils.seed import get_seed
 
 
 # Which settings each kind of run ("pretrain" or "train") compares and records
 # comes from the tags on the Config fields (setting(...) in src/config.py).
+# They're keyed by setting name, as the flags: "lr.train" for cfg.train.lr.
 
 # Settings that change what training produces. The guard compares these.
-COMPARED = {kind: tagged("phase", kind) for kind in ("pretrain", "train")}
+COMPARED = {kind: tagged("phase", kind) for kind in PHASES}
 
 # Recorded in config.json but not compared: they say where or how fast,
 # not what is trained.
-RECORDED = {kind: tagged("recorded", kind) for kind in ("pretrain", "train")}
+RECORDED = {kind: tagged("recorded", kind) for kind in PHASES}
 
-# measure.json's name for a setting, where it differs from the Config field
-_MEASURE_KEYS = {"test_size": "n_samples"}
-
-# measure may run on another device, so it ignores the resolved precision
-NOT_COMPARED_BY_MEASURE = {"precision", "gradient_scaling"}
+# measure may run on another device, so it ignores the train run's resolved precision
+NOT_COMPARED_BY_MEASURE = {"precision.train", "gradient_scaling.train"}
 
 
 class RunMismatch(Exception):
@@ -42,21 +38,13 @@ class RunMismatch(Exception):
 
 def run_settings(cfg: Config, kind):
     """The settings that decide a run's results, resolved for its phase."""
-    phase_cfg = for_phase(cfg, kind)
-
-    settings = {name: getattr(phase_cfg, name) for name in COMPARED[kind]}
+    settings = {name: get_setting(cfg, name) for name in COMPARED[kind]}
     # resolved, because "auto" means fp16 on one machine and fp32 on another
-    settings["precision"], settings["gradient_scaling"] = resolve_precision(
-        phase_cfg, get_device(cfg)
-    )
-    if kind == "pretrain":
-        settings["seed"] = get_seed(cfg, "pretrain")
-    else:
-        settings["data_seed"] = get_seed(cfg, "data")
-        settings["train_seed"] = get_seed(cfg, "train")
-        if cfg.junk == "none":
-            # the control arm uses no junk fraction; measure's fraction is its own
-            settings["ood_mix"] = None
+    precision, scaling = resolve_precision(getattr(cfg, kind), get_device(cfg))
+    settings[f"precision.{kind}"], settings[f"gradient_scaling.{kind}"] = precision, scaling
+    if kind == "train" and cfg.junk == "none":
+        # the control arm trains on no junk, so no fraction; measure compares its own
+        settings["ood_mix"] = None
 
     # through JSON and back, so tuples become lists as they are in config.json
     return json.loads(json.dumps(settings))
@@ -107,14 +95,10 @@ def _git(*args):
 
 def measure_settings(cfg: Config):
     """The settings that decide measure's results. The guard compares these."""
-    settings = {_MEASURE_KEYS.get(name, name): getattr(cfg, name)
-                for name in tagged("phase", "measure")}
-    settings["rex_seed"] = get_seed(cfg, "rex")
-    # only when measured on another junk mix than the run's own (--junk-measure),
-    # so results measured on the run's own mix, older ones included, match
-    if cfg.measure_junk != cfg.junk:
-        settings["measure_junk"] = cfg.measure_junk
-        settings["measure_fraction"] = None if cfg.measure_junk == "none" else cfg.ood_mix
+    settings = {name: get_setting(cfg, name) for name in tagged("phase", "measure")}
+    if cfg.junk_measure == "none":
+        # measured on the base test set alone: the fraction means nothing
+        settings["ood_mix"] = None
     return settings
 
 
@@ -150,7 +134,7 @@ def _prepare_results(results, cfg: Config):
             # recorded, not compared: batch size doesn't change results,
             # and a ReX upgrade shouldn't block measuring
             "recorded": {
-                **{name: getattr(cfg, name) for name in tagged("recorded", "measure")},
+                **{name: get_setting(cfg, name) for name in tagged("recorded", "measure")},
                 "rex_xai_version": version("rex-xai"),
                 "device": str(get_device(cfg)),
             },
@@ -243,7 +227,7 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None, resul
         config = {
             "kind": kind,
             "settings": settings,
-            "recorded": {name: getattr(cfg, name) for name in RECORDED[kind]},
+            "recorded": {name: get_setting(cfg, name) for name in RECORDED[kind]},
         }
         if init_from is not None:
             init_from = Path(init_from)

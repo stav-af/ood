@@ -11,12 +11,11 @@ from tqdm import tqdm
 from src.data import get_base, get_train_mix
 from src.utils.naming import checkpoint_path, latest_checkpoint, pretrain_run_dir, run_dir
 from src.utils.runs import copy_checkpoint, save_checkpoint
-from src.utils.phase import for_phase
 from src.utils.profiling import EpochTimer, maybe_torch_profiler
 from src.utils.load import load_model
 from src.utils.device import get_device
 from src.utils.precision import autocast, resolve_precision
-from src.utils.seed import get_seed, seed_everything
+from src.utils.seed import seed_everything
 
 from src.config import Config
 
@@ -40,21 +39,21 @@ def evaluate(cfg: Config, model, test_loader, *, device, precision, criterion=No
 
 
 
-def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, epochs=None, save_every=1, *, phase, run=None):
-    if epochs is None:
-        epochs = cfg.train_epochs
+def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, *, phase, run=None):
+    block = getattr(cfg, phase)  # cfg.pretrain or cfg.train
+    epochs = block.epochs
 
     print("Launching training")
 
     device = get_device(cfg)
     torch.backends.cudnn.benchmark = True
 
-    criterion = nn.CrossEntropyLoss(label_smoothing=cfg.train_label_smoothing)
+    criterion = nn.CrossEntropyLoss(label_smoothing=block.label_smoothing)
 
-    optimizer = optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.wd)
+    optimizer = optim.AdamW(model.parameters(), lr=block.lr, weight_decay=block.wd)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
 
-    precision, scaling = resolve_precision(cfg, device)  # cfg is already for_phase'd
+    precision, scaling = resolve_precision(block, device)
     print(f"{phase} precision: {precision}, gradient scaling: {'on' if scaling else 'off'}")
     scaler = torch.amp.GradScaler(device, enabled=scaling)
 
@@ -101,11 +100,12 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
 
             # the last epoch is always saved; save_every=None saves only the last
             last = epoch == epochs
-            if run is not None and (last or (save_every is not None and epoch % save_every == 0)):
+            every = block.save_every
+            if run is not None and (last or (every is not None and epoch % every == 0)):
                 save_checkpoint(model, checkpoint_path(run, epoch))
 
 
-def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, model=None, epochs=None):
+def _launch_train(cfg: Config, train, test, *, phase, run=None, model=None):
     print("Begin training task")
     device = get_device(cfg)
 
@@ -116,24 +116,20 @@ def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, mode
         print(f"Sending model to {device}")
         model.to(device)
     
-    _train(cfg, model, train, test, epochs, save_every=save_every, phase=phase, run=run)
+    _train(cfg, model, train, test, phase=phase, run=run)
     return model
 
 
 def pretrain(cfg: Config):
-    cfg = for_phase(cfg, "pretrain")  # pretrain lr, wd and smoothing
-    seed_everything(get_seed(cfg, "pretrain"))
+    seed_everything(cfg.pretrain.seed)
 
     base_train, base_test = get_base(cfg)
 
-    # save_every=None: only the final pretrain epoch is saved
-    return _launch_train(cfg, base_train, base_test, epochs=cfg.pretrain_epochs, phase="pretrain",
-                         save_every=None, run=pretrain_run_dir(cfg))
+    return _launch_train(cfg, base_train, base_test, phase="pretrain", run=pretrain_run_dir(cfg))
 
 
 def train(cfg: Config):
-    cfg = for_phase(cfg, "train")  # train lr, wd and smoothing
-    seed_everything(get_seed(cfg, "train"))
+    seed_everything(cfg.train.seed)
 
     # fail before loading any data if there is no pretrained model
     start = latest_checkpoint(pretrain_run_dir(cfg))
@@ -144,6 +140,6 @@ def train(cfg: Config):
     copy_checkpoint(start, checkpoint_path(run, 0))  # checkpoint 0: the starting weights
 
     model = _launch_train(cfg, mix_train, mix_test, model=load_model(cfg, start), phase="train",
-                          save_every=cfg.save_every, run=run)
+                          run=run)
     return model
 

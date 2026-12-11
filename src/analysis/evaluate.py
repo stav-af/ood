@@ -15,7 +15,7 @@ from src.utils.load import load_model
 from src.utils.naming import list_checkpoints, per_image_path, results_dir, results_path, run_dir
 from src.utils.profiling import append_jsonl, logs_dir, maybe_torch_profiler
 from src.utils.runs import start_run, write_atomic
-from src.utils.seed import get_seed, seed_everything
+from src.utils.seed import seed_everything
 
 from PIL import Image
 
@@ -58,7 +58,7 @@ def _make_rex(cfg: Config, model, device):
     rex.args.minimum_confidence_threshold = cfg.rex_threshold
     rex.args.batch_size = cfg.rex_batch_size
     rex.args.mask_value = cfg.rex_mask_value  # set explicitly, so it's what measure.json records
-    rex.args.seed = get_seed(cfg, "rex")
+    rex.args.seed = cfg.rex_seed
     return rex, model_shape
 
 
@@ -203,12 +203,12 @@ def measure(cfg: Config, model, data, results_folder, epoch, n_samples=None, tor
     if len(data) == 0:
         raise ValueError("Dataset is empty")
 
-    seed_everything(get_seed(cfg, "rex"))
+    seed_everything(cfg.rex_seed)
 
     device = get_device(cfg)
     model.eval().to(device)
 
-    loader = stratified_subset(data, n_samples, seed=get_seed(cfg, "data"))
+    loader = stratified_subset(data, n_samples, seed=cfg.data_seed)
     rex, model_shape = _make_rex(cfg, model, device)
 
     # the measured images, in loader order, as indexes into the test set
@@ -260,7 +260,7 @@ def _worker_init(cfg: Config, n_samples):
     mix_test = get_measure_mix(cfg)
     _WORKER["cfg"] = cfg
     # the same images, in the same order, as measure's stratified loader
-    _WORKER["images"] = stratified_subset(mix_test, n_samples, seed=get_seed(cfg, "data")).dataset
+    _WORKER["images"] = stratified_subset(mix_test, n_samples, seed=cfg.data_seed).dataset
     _WORKER["checkpoint"] = None
 
 
@@ -277,7 +277,7 @@ def _worker_explain(task):
         _WORKER["rex"], _WORKER["model_shape"] = _make_rex(cfg, model, device)
         _WORKER["checkpoint"] = checkpoint
 
-    seed_everything(get_seed(cfg, "rex"))
+    seed_everything(cfg.rex_seed)
     no_profiler = maybe_torch_profiler(cfg, device, None, "measure")
 
     out = []
@@ -309,7 +309,7 @@ def measure_parallel(cfg: Config, pool, checkpoint, data, results_folder, epoch,
     measure_start = time.perf_counter()
 
     # image indices in measure order (the same subset the workers built)
-    image_indices = stratified_subset(data, n_samples, seed=get_seed(cfg, "data")).dataset.indices
+    image_indices = stratified_subset(data, n_samples, seed=cfg.data_seed).dataset.indices
     positions = list(range(len(image_indices)))
     workers = cfg.rex_workers
     # interleaved, so every worker gets a similar mix of easy and hard images

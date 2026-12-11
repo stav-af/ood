@@ -1,6 +1,6 @@
 import torch
 
-from src.config import Config
+from src.config import PhaseConfig
 
 
 DTYPES = {
@@ -12,19 +12,18 @@ DTYPES = {
 PRECISIONS = ("auto", *DTYPES)
 
 
-def resolve_precision(phase_cfg: Config, device):
-    """Return (precision name, gradient scaling on/off) for one phase.
+def resolve_precision(block: PhaseConfig, device):
+    """Return (precision name, gradient scaling on/off) for one phase's block.
 
-    phase_cfg comes from for_phase, which has already copied --precision.pretrain
-    or --precision.train into precision. "auto" means fp16 on CUDA and fp32
-    elsewhere. Unless set explicitly, gradient scaling is on only for fp16.
+    "auto" means fp16 on CUDA and fp32 elsewhere. Unless set explicitly,
+    gradient scaling is on only for fp16.
     """
-    name = phase_cfg.precision
+    name = block.precision
 
     if name == "auto":
         name = "fp16" if device == "cuda" else "fp32"
 
-    scaling = phase_cfg.gradient_scaling
+    scaling = block.gradient_scaling
     if scaling is None:
         scaling = name == "fp16"
 
