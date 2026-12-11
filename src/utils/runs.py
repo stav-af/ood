@@ -1,4 +1,4 @@
-"""Run folders: checking them, config.json, history.jsonl and checkpoints."""
+"""Run folders: checking them, config.json, history.jsonl, checkpoints and resume.pt."""
 import hashlib
 import json
 import os
@@ -15,8 +15,9 @@ import torch
 from src.config import PHASES, Config, get_setting, tagged
 from src.data import dataset_config
 from src.utils.device import get_device
-from src.utils.naming import checkpoint_path
+from src.utils.naming import checkpoint_path, list_checkpoints, metrics_path, resume_path
 from src.utils.precision import resolve_precision
+from src.utils.resume import RESUME_VERSION
 
 
 # Which settings each kind of run ("pretrain" or "train") compares and records
@@ -151,14 +152,63 @@ def copy_checkpoint(source, path):
     write_atomic(path, lambda tmp: shutil.copyfile(source, tmp))
 
 
+def save_resume(run, state):
+    write_atomic(resume_path(run), lambda tmp: torch.save(state, tmp))
+
+
+def read_resume(run, expected_hash):
+    """The run's resume.pt if it belongs to its config.json (by settings_hash), else None.
+
+    mmap: tensors are read from disk only when used, so checking the epoch and
+    hash of a large state is cheap.
+    """
+    path = resume_path(run)
+    if not path.exists():
+        return None
+    try:
+        state = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    except Exception as error:  # written atomically, so this is a damaged disk or file
+        print(f"warning: can't read {path} ({error}); not resuming from it")
+        return None
+    if state.get("version") != RESUME_VERSION:
+        print(f"warning: {path} was written by other code (format {state.get('version')}); not resuming from it")
+        return None
+    if state["settings_hash"] != expected_hash:
+        print(f"warning: {path} belongs to another run (settings hash differs); not resuming from it")
+        return None
+    return state
+
+
+def _prune_after(run, epoch):
+    """Delete what an interrupted epoch after `epoch` left: its checkpoints and metrics lines.
+
+    resume.pt is written last in an epoch, so a run killed during epoch k+1
+    may have its metrics line, or even its checkpoint, but resumes from k.
+    """
+    for e, path in list_checkpoints(run):
+        if e > epoch:
+            path.unlink()
+    metrics = metrics_path(run)
+    if metrics.exists():
+        lines = metrics.read_text().splitlines(keepends=True)
+        kept = [line for line in lines if line.strip() and json.loads(line)["epoch"] <= epoch]
+        write_atomic(metrics, lambda tmp: tmp.write_text("".join(kept)))
+
+
 def _clear_outputs(run):
-    """Delete a run's checkpoints and results (not the train runs inside it)."""
+    """Delete a run's checkpoints, results, metrics and resume state (not the train runs inside it)."""
     for name in ("checkpoints", "results"):
         shutil.rmtree(run / name, ignore_errors=True)
+    for path in (metrics_path(run), resume_path(run), resume_path(run).with_name("resume.pt.tmp")):
+        path.unlink(missing_ok=True)
 
 
 def _train_runs_inside(run):
     return sorted(p.name for p in run.iterdir() if (p / "config.json").exists())
+
+
+def git_commit():
+    return _git("rev-parse", "HEAD")
 
 
 def _git(*args):
@@ -249,7 +299,7 @@ def _log_launch(run, cfg, task, outcome, results=None):
         "outcome": outcome,
         **({"results": str(Path(results).relative_to(run))} if results is not None else {}),
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "git_commit": _git("rev-parse", "HEAD"),
+        "git_commit": git_commit(),
         "git_uncommitted_changes": None if status is None else bool(status),
         "command": sys.argv,
         "presets": _preset_files(sys.argv[1:]),
@@ -289,6 +339,13 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None, resul
                 f"{run} was trained with different settings:\n" + "\n".join(changed)
                 + "\nPass the settings it was trained with."
             )
+        if not checkpoint_path(run, cfg.train.epochs).exists():
+            # an unfinished run's later checkpoints may still change (resume
+            # prunes them), and it may be training right now
+            raise RunMismatch(
+                f"{run} hasn't finished training (no checkpoint for epoch {cfg.train.epochs}). "
+                "Run train with the same settings to resume it, then measure."
+            )
         outcome = _prepare_results(results, cfg)
         _log_launch(run, cfg, task, outcome, results=results)
         return False
@@ -316,11 +373,25 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None, resul
             )
         _check_parent(run, saved)
         if checkpoint_path(run, final_epoch).exists():
+            # left if it was killed between the last checkpoint and deleting resume.pt
+            resume_path(run).unlink(missing_ok=True)
             _log_launch(run, cfg, task, "skipped: already finished")
             return True
-        print(f"{run} has the same settings but didn't finish: starting it again")
-        _clear_outputs(run)
-        outcome = "restarted"
+        state = read_resume(run, saved["settings_hash"])
+        if state is not None:
+            epoch = state["epoch"]
+            print(f"{run} didn't finish: resuming after epoch {epoch}")
+            _prune_after(run, epoch)
+            outcome = f"resumed from epoch {epoch}"
+            now = git_commit()
+            if state["git_commit"] != now:
+                print(f"warning: epochs up to {epoch} were trained with commit {state['git_commit']}, "
+                      f"the rest will be trained with {now}")
+                outcome += f" (code changed: {state['git_commit']} -> {now})"
+        else:
+            print(f"{run} has the same settings but didn't finish, and has no resume state: starting it again")
+            _clear_outputs(run)
+            outcome = "restarted"
 
     if saved is None:
         config = {

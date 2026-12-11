@@ -11,6 +11,7 @@ from src.config import Config
 from src.train import pretrain, train
 from src.utils.device import allowed_cpus, get_device
 from src.utils.naming import latest_checkpoint, pretrain_run_dir, run_dir
+from src.utils.lock import RunLocked, run_lock
 from src.utils.runs import RunMismatch, start_run
 
 
@@ -26,18 +27,21 @@ def main(cfg: Config, task):
     match task:
         case "pretrain":
             run = pretrain_run_dir(cfg)
-            if start_run(run, cfg, "pretrain", final_epoch=cfg.pretrain.epochs):
-                print(f"Reusing the finished pretrain run {run}")
-            else:
-                pretrain(cfg)
+            # held from checking the folder to the last epoch, so two jobs never train in it at once
+            with run_lock(run, task, break_lock=cfg.break_lock):
+                if start_run(run, cfg, "pretrain", final_epoch=cfg.pretrain.epochs):
+                    print(f"Reusing the finished pretrain run {run}")
+                else:
+                    pretrain(cfg)
         case "train":
             pretrained = pretrain_run_dir(cfg)
             latest_checkpoint(pretrained)  # fail now if there is nothing to start from
             run = run_dir(cfg)
-            if start_run(run, cfg, "train", final_epoch=cfg.train.epochs, init_from=pretrained):
-                print(f"Reusing the finished train run {run}")
-            else:
-                train(cfg)
+            with run_lock(run, task, break_lock=cfg.break_lock):
+                if start_run(run, cfg, "train", final_epoch=cfg.train.epochs, init_from=pretrained):
+                    print(f"Reusing the finished train run {run}")
+                else:
+                    train(cfg)
         case "measure":
             measure_run(cfg)
         case "all":
@@ -58,5 +62,5 @@ if __name__ == "__main__":
     else:
         try:
             main(cfg, args.task)
-        except (RunMismatch, FileNotFoundError) as error:
+        except (RunMismatch, RunLocked, FileNotFoundError) as error:
             raise SystemExit(f"error: {error}")

@@ -96,6 +96,7 @@ class Config:
     # pretrain run folder; None: built from pretrain epochs and pretrain seed
     init_from: str | None = setting(None)
     overwrite: bool = setting(False)  # replace a run that has different settings, or force a rerun
+    break_lock: bool = setting(False)  # train in a run folder even if lock.json says another process is
 
     # seeds. Each phase's own seed (cfg.pretrain.seed, cfg.train.seed) sets its
     # initialisation, shuffling, augmentation and dropout.

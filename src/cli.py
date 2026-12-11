@@ -184,6 +184,9 @@ def _config_flags():
                            "come from its config.json, so only measure, speed and device flags may be given")
     runs.add_argument("--overwrite", action="store_true", default=None,
                       help="replace a run that has different settings, or rerun a finished one")
+    runs.add_argument("--break-lock", action="store_true", default=None,
+                      help="train in a run folder even if its lock.json says another process holds it "
+                           "and that can't be checked (e.g. it was started on another machine)")
 
     flags.add_argument("--dry-run", action="store_true",
                        help="print the resolved config and paths, then exit")
