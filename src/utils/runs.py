@@ -47,7 +47,7 @@ def run_settings(cfg: Config, kind):
     settings = {name: getattr(phase_cfg, name) for name in COMPARED[kind]}
     # resolved, because "auto" means fp16 on one machine and fp32 on another
     settings["precision"], settings["gradient_scaling"] = resolve_precision(
-        cfg, kind, get_device(cfg)
+        phase_cfg, get_device(cfg)
     )
     if kind == "pretrain":
         settings["seed"] = get_seed(cfg, "pretrain")

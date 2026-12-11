@@ -13,3 +13,4 @@ runs/*
 runs_profiling/*
 measure.svg
 .idea/*
+profiling_results/*

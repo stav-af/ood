@@ -34,7 +34,7 @@ IN_CIFAR_CLASSES = [
     717, 779, 805, 829, 846, 847, 851, 866, 923, 968
 ]
 
-def _dataloader_kwargs(cfg: Config):
+def _dataloader_kwargs(cfg: Config, seed):
     return {
         "batch_size": cfg.batch_size,
         "shuffle": True,
@@ -43,7 +43,7 @@ def _dataloader_kwargs(cfg: Config):
         "persistent_workers": (cfg.num_workers > 0),
         # a new generator for each loader, so its shuffle order (and the seeds
         # PyTorch gives its workers) don't depend on other uses of randomness
-        "generator": make_generator(get_seed(cfg, "train")),
+        "generator": make_generator(seed),
     }
 
 
@@ -170,8 +170,9 @@ class JunkEntry:
     datasets: tuple[str, ...] | None = None  # base datasets it works with; None: any
 
 
-def make_loader(cfg: Config, ds):
-    return DataLoader(ds, **_dataloader_kwargs(cfg))
+def make_loader(cfg: Config, ds, seed):
+    """A loader over ds. seed fixes its shuffle order and its workers' random augmentations."""
+    return DataLoader(ds, **_dataloader_kwargs(cfg, seed))
 
 
 def _missing(what, root, error):
@@ -198,7 +199,7 @@ def build_cifar100(cfg: Config):
     except RuntimeError as error:
         raise _missing("CIFAR-100", data_root, error) from error
 
-    loader = make_loader(cfg, stats_train_ds)
+    loader = make_loader(cfg, stats_train_ds, get_seed(cfg, "data"))
 
     mean, std = _get_mean_std(cfg, loader)
     train_tf, test_tf = _get_transforms(cfg, mean, std)
@@ -232,7 +233,8 @@ def imagenet_junk(cfg: Config, base_train, base_test, excluded_idxs=IN_CIFAR_CLA
         raise _missing("ImageNet", imagenet_root, error) from error
 
     print("filtering imagenet")
-    stats_train_ds = make_loader(cfg, FilterByClassIdx(cfg, stats_train_base, excluded_idxs))
+    stats_train_ds = make_loader(cfg, FilterByClassIdx(cfg, stats_train_base, excluded_idxs),
+                                 get_seed(cfg, "data"))
 
     # mean, std = _get_mean_std(stats_train_ds)
     mean, std = cfg.norm_mean, cfg.norm_std
@@ -368,7 +370,8 @@ def _junk_sets(cfg: Config, junk):
 def get_base(cfg: Config):
     """Loaders for the base dataset only (no junk): what pretraining sees."""
     base_train, base_test = _base_sets(cfg)
-    return make_loader(cfg, base_train), make_loader(cfg, base_test)
+    seed = get_seed(cfg, "pretrain")
+    return make_loader(cfg, base_train, seed), make_loader(cfg, base_test, seed)
 
 
 def get_junk(cfg: Config):
@@ -379,8 +382,8 @@ def get_junk(cfg: Config):
     return junk_train, junk_test
 
 
-def mix_datasets(cfg: Config, a, b, p=0.2, total_size=None, seed=0):
-    """A loader over a random p share of b mixed into a. a and b are Datasets."""
+def mix_datasets(a, b, p=0.2, total_size=None, seed=0):
+    """A dataset of a random p share of b mixed into a. seed picks the images."""
     assert 0.0 <= p <= 1.0
 
     if total_size is None:
@@ -403,24 +406,24 @@ def mix_datasets(cfg: Config, a, b, p=0.2, total_size=None, seed=0):
     idx_a = torch.randperm(len(a), generator=g)[:n_a].tolist()
     idx_b = torch.randperm(len(b), generator=g)[:n_b].tolist()
 
-    mixed = ConcatDataset([
+    return ConcatDataset([
         Subset(a, idx_a),
         Subset(b, idx_b),
     ])
 
-    return make_loader(cfg, mixed)
 
-
-def _mix(cfg: Config, base, junk):
-    if junk is None:  # --junk none: the base images alone
-        return make_loader(cfg, base)
-    return mix_datasets(cfg, base, junk, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
+def _mix(cfg: Config, base, junk, loader_seed):
+    """A loader over base with junk mixed in (--junk-fraction, picked by the data seed)."""
+    if junk is not None:  # --junk none: the base images alone
+        base = mix_datasets(base, junk, p=cfg.ood_mix, seed=get_seed(cfg, "data"))
+    return make_loader(cfg, base, loader_seed)
 
 
 def get_train_mix(cfg: Config):
     """(train, validation) loaders for train runs: the base dataset with --junk mixed in."""
     base_train, base_test, junk_train, junk_test = _junk_sets(cfg, cfg.junk)
-    return _mix(cfg, base_train, junk_train), _mix(cfg, base_test, junk_test)
+    seed = get_seed(cfg, "train")
+    return _mix(cfg, base_train, junk_train, seed), _mix(cfg, base_test, junk_test, seed)
 
 
 def get_measure_mix(cfg: Config):
@@ -432,7 +435,9 @@ def get_measure_mix(cfg: Config):
     same images, in the same order, as the fashion run.
     """
     _, base_test, _, junk_test = _junk_sets(cfg, cfg.measure_junk)
-    return _mix(cfg, base_test, junk_test)
+    # measure never iterates this loader, only picks images from its dataset
+    # (stratified_subset), so its shuffle seed doesn't matter
+    return _mix(cfg, base_test, junk_test, get_seed(cfg, "data"))
 
 
 def stratified_subset(loader: DataLoader, n=100, seed=0):

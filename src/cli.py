@@ -227,8 +227,8 @@ def print_dry_run(cfg: Config, task):
           + ", ".join(f"{kind} {get_seed(cfg, kind)}" for kind in DEFAULT_SEEDS))
     device = get_device(cfg)
     for phase in PHASES:
-        name, scaling = resolve_precision(cfg, phase, device)
         phase_cfg = for_phase(cfg, phase)
+        name, scaling = resolve_precision(phase_cfg, device)
         print(f"{phase} on {device}: precision {name}, "
               f"gradient scaling {'on' if scaling else 'off'}, lr {phase_cfg.lr}, "
               f"wd {phase_cfg.wd}, label smoothing {phase_cfg.train_label_smoothing}")

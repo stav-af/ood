@@ -54,7 +54,7 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
     optimizer = optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.wd)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
 
-    precision, scaling = resolve_precision(cfg, phase, device)
+    precision, scaling = resolve_precision(cfg, device)  # cfg is already for_phase'd
     print(f"{phase} precision: {precision}, gradient scaling: {'on' if scaling else 'off'}")
     scaler = torch.amp.GradScaler(device, enabled=scaling)
 
@@ -121,8 +121,8 @@ def _launch_train(cfg: Config, train, test, *, phase, save_every, run=None, mode
 
 
 def pretrain(cfg: Config):
-    cfg = for_phase(cfg, "pretrain")  # pretrain lr, wd, smoothing and seed
-    seed_everything(get_seed(cfg, "train"))
+    cfg = for_phase(cfg, "pretrain")  # pretrain lr, wd and smoothing
+    seed_everything(get_seed(cfg, "pretrain"))
 
     base_train, base_test = get_base(cfg)
 

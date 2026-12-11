@@ -69,8 +69,8 @@ class Config:
     # precision (training and validation, not measure); compared resolved,
     # because "auto" means fp16 on one machine and fp32 on another
     precision: str = setting("auto", derived="resolve_precision in src/utils/precision.py")
-    precision_pretrain: str | None = setting(None, derived="resolve_precision in src/utils/precision.py")  # None: use precision
-    precision_train: str | None = setting(None, derived="resolve_precision in src/utils/precision.py")  # None: use precision
+    precision_pretrain: str | None = setting(None, derived="for_phase in src/utils/phase.py copies it into precision")  # None: use precision
+    precision_train: str | None = setting(None, derived="for_phase in src/utils/phase.py copies it into precision")  # None: use precision
     gradient_scaling: bool | None = setting(None, derived="resolve_precision in src/utils/precision.py")  # None: on only for fp16
 
     # model
