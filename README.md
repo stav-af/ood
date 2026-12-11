@@ -264,6 +264,19 @@ Before `pretrain` or `train` starts, it compares its `settings` with the run fol
 
 `num_workers` isn't compared, but in this code it does change which random augmentations each image gets.
 
+### Adding a setting
+
+Every field of `Config` (`src/config.py`) is declared with `setting(default, ...)`, which says what the setting decides. The run check builds its lists from these tags:
+
+| Tag | Meaning | Example |
+| --- | --- | --- |
+| `phase=FULL_TRAIN`, `PRETRAIN`, `TRAIN` or `MEASURE` | Changes those runs' results: compared, and a run with a different value isn't reused | `lr: float = setting(3e-4, phase=FULL_TRAIN)` |
+| `recorded=...` | Saved in `config.json` or `measure.json`, not compared | `num_workers: int = setting(8, recorded=FULL_TRAIN)` |
+| `derived="..."` | Turned into a compared value by code, which the text names | seeds, precision, the `.pretrain`/`.train` overrides |
+| none | Speed or naming only | `rex_workers: int = setting(1)` |
+
+A field declared without `setting(...)` stops the program at start-up, so a new setting can't be left out of the check by accident. A tag holds a tuple: `PRETRAIN = ("pretrain",)` needs its trailing comma, since `("pretrain")` is a string and `"train" in "pretrain"` is true. Then add its flag in `main.py`.
+
 ## Running experiments
 
 Pretraining is the expensive part, so train each pretrain once and start as many fine-tunes from it as you need. Add `--dry-run` to any command to see which folders it will use before running it.
