@@ -8,12 +8,13 @@ from pathlib import Path
 from rex_xai.lib import ReX
 from rex_xai.input.input_data import Data
 
-from src.data import image_shape, stratified_subset
+from src.data import get_measure_mix, image_shape, stratified_subset
 from src.config import Config
 from src.utils.device import get_device
-from src.utils.naming import per_image_path, results_path
+from src.utils.load import load_model
+from src.utils.naming import list_checkpoints, per_image_path, results_dir, results_path, run_dir
 from src.utils.profiling import append_jsonl, logs_dir, maybe_torch_profiler
-from src.utils.runs import write_atomic
+from src.utils.runs import start_run, write_atomic
 from src.utils.seed import get_seed, seed_everything
 
 from PIL import Image
@@ -253,7 +254,6 @@ _WORKER = {}
 
 def _worker_init(cfg: Config, n_samples):
     import os
-    from src.data import get_measure_mix
 
     # split the CPU's threads between workers instead of each taking them all
     torch.set_num_threads(max(1, (os.cpu_count() or 1) // max(1, cfg.rex_workers)))
@@ -265,7 +265,6 @@ def _worker_init(cfg: Config, n_samples):
 
 
 def _worker_explain(task):
-    from src.utils.load import load_model
 
     checkpoint, positions = task
     cfg = _WORKER["cfg"]
@@ -329,3 +328,48 @@ def measure_parallel(cfg: Config, pool, checkpoint, data, results_folder, epoch,
         "confidence_s": sum(item[3] for item in done),
         "total_s": time.perf_counter() - measure_start,
     })
+
+
+def measure_run(cfg: Config):
+    """The measure task: every checkpoint of the train run not yet measured with these settings."""
+    run = run_dir(cfg)
+    results = results_dir(cfg, run)
+    # checks the run and results/<name>/measure.json; --overwrite empties the folder
+    start_run(run, cfg, "measure", results=results)
+
+    # every checkpoint the run saved, 0 (the starting weights) to the last,
+    # except those already measured with these settings
+    todo = []
+    for epoch, checkpoint in list_checkpoints(run):
+        if results_path(results, epoch).exists() and per_image_path(results, epoch).exists():
+            print(f"Checkpoint {epoch} already measured: skipping")
+        else:
+            todo.append((epoch, checkpoint))
+
+    if not todo:
+        print(f"Every checkpoint in {run} is already measured in {results.name}")
+        return
+
+    # built once: the data seed fixes which images are in it, so every
+    # checkpoint is measured on the same images
+    mix_test = get_measure_mix(cfg)
+
+    if cfg.rex_workers > 1:
+        if cfg.profile == "torch":
+            print("--profile torch: measure is not profiled with --rex-workers > 1 "
+                  "(only training is); use --rex-workers 1 to profile measure")
+        # one pool for every checkpoint: workers build the images once
+        with start_rex_workers(cfg) as pool:
+            for epoch, checkpoint in todo:
+                measure_parallel(cfg, pool, checkpoint, mix_test, results, epoch)
+        return
+
+    device = get_device(cfg)
+    for i, (epoch, checkpoint) in enumerate(todo):
+        model = load_model(cfg, checkpoint)
+        # --profile torch records only the first checkpoint measured
+        measure(cfg, model, mix_test, results, epoch, torch_profile=(i == 0))
+
+        del model
+        if device == "cuda":
+            torch.cuda.empty_cache()
