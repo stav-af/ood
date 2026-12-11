@@ -40,7 +40,11 @@ def _dataloader_kwargs(cfg: Config, seed):
         "shuffle": True,
         "num_workers": cfg.num_workers,
         "pin_memory": True,
-        "persistent_workers": (cfg.num_workers > 0),
+        # new workers each epoch, seeded from the generator below: restoring the
+        # generator then restores the augmentations too, so a resumed run matches
+        # an uninterrupted one. Persistent workers carry their random state
+        # across epochs, where it can't be saved.
+        "persistent_workers": False,
         # a new generator for each loader, so its shuffle order (and the seeds
         # PyTorch gives its workers) don't depend on other uses of randomness
         "generator": make_generator(seed),

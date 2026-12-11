@@ -111,6 +111,11 @@ def results_dir(cfg: Config, run):
     return Path(run) / "results" / (cfg.results_name or default_results_name(cfg))
 
 
+def resume_path(run):
+    """Everything needed to carry on training after the last finished epoch (see resume.py)."""
+    return Path(run) / "resume.pt"
+
+
 def metrics_path(run):
     """One JSON line per training epoch: losses, accuracies and learning rate."""
     return Path(run) / "metrics.jsonl"

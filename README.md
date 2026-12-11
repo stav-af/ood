@@ -172,6 +172,7 @@ The same seed doesn't guarantee identical results on a GPU, or across different 
 | `--init-from` | `<runs-dir>/<dataset>/<model>/pretrain-e<pretrain epochs>-s<pretrain seed>` | The pretrain run folder that `pretrain` writes and `train` starts from |
 | `--run-name` | built from the junk source, fraction and seeds, e.g. `imagenet0.2-d0-t42` | The train run, inside the pretrain run, that `train` writes and `measure` reads |
 | `--overwrite` | off | Replace a run that has different settings, or rerun a finished one. With `measure`, replace the results folder and measure every checkpoint again |
+| `--break-lock` | off | Train in a run folder even if its `lock.json` says another process holds it and that can't be checked (see [Interrupted runs and locks](#interrupted-runs-and-locks)) |
 
 Default train run names start with the junk source and fraction (`imagenet0.2`), or `none` for the control arm. `s` is used when the data and train seeds are equal (`--data-seed 7 --seed.train 7` gives `imagenet0.2-s7`), otherwise `d` is the data seed and `t` the train seed.
 
@@ -220,6 +221,8 @@ runs/<dataset>/<model>/
       config.json
       history.jsonl
       metrics.jsonl
+      lock.json                     only while a process is training in it
+      resume.pt                     only until it finishes: the state to carry on from
       checkpoints/epoch_000.pth     copy of the pretrain checkpoint it started from
                   epoch_001.pth ...
       results/
@@ -236,7 +239,7 @@ runs/<dataset>/<model>/
 ```
 
 - `config.json` is written when the run starts. `settings` holds what changes the trained model, under the same names as the flags (`"lr.train"`): model, image size, normalisation, batch size, and the run's own phase settings (epochs, seed, lr, weight decay, label smoothing, precision resolved so `auto` is stored as `fp16` or `fp32`); a train run adds the junk source and fraction, junk label and data seed. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every.X`. It also holds `version` (the format, now 2; folders in an older format are refused, so delete or retrain them), `kind` (`pretrain` or `train`) and `settings_hash`, a hash of `settings`. A train run adds `parent`: the pretrain folder's path, its `settings_hash` and a copy of its `config.json`.
-- `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line and the presets it read (with a hash of each), `JOB_ID` (Kubernetes) and under SLURM the job's variables (`SLURM_JOB_ID`, array job and task IDs, `SLURM_RESTART_COUNT` for requeues, partition, CPUs, nodes), host, device and torch version.
+- `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, resumed from epoch k, restarted or overwritten; a resume after the git commit changed says so), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line and the presets it read (with a hash of each), `JOB_ID` (Kubernetes) and under SLURM the job's variables (`SLURM_JOB_ID`, array job and task IDs, `SLURM_RESTART_COUNT` for requeues, partition, CPUs, nodes), host, device and torch version.
 - `metrics.jsonl` gets one line per training epoch: phase, epoch, learning rate, `train_loss` and `train_acc_running` (averaged over the epoch's batches as they were trained on: augmented, in train mode, while the weights changed, so not a clean train-set accuracy), `val_loss` and `val_acc`.
 - The last epoch is always saved. `--save-every.X` adds checkpoints in between. By default a pretrain run saves only its last epoch, and a train run every epoch.
 - `measure` measures every checkpoint in `checkpoints/`, including 0, and writes two files per checkpoint into the results folder (see [Results files](#results-files)). Each file is written whole when its checkpoint finishes, so an interrupted `measure` leaves no partial file.
@@ -286,7 +289,8 @@ Before `pretrain` or `train` starts, it compares its `settings` with the run fol
 | --- | --- |
 | Doesn't exist | The run starts |
 | Same settings, finished (last checkpoint saved) | Skipped: the finished run is reused. `all` only retrains what's missing |
-| Same settings, not finished | Its checkpoints and results are deleted and it starts again |
+| Same settings, not finished, with `resume.pt` | Resumed after its last finished epoch (see below) |
+| Same settings, not finished, no `resume.pt` | Its checkpoints, results and metrics are deleted and it starts again |
 | Different settings | Stops and lists the differences. Use `--run-name` or `--init-from` for a new run, or `--overwrite` |
 | Any, with `--overwrite` | Its checkpoints, results and `config.json` are deleted and it starts again |
 
@@ -294,7 +298,36 @@ Before `pretrain` or `train` starts, it compares its `settings` with the run fol
 
 A train run, and `measure`, also check that the pretrain folder is still the one the train run started from: its `settings_hash` must match the one saved in the train run's `parent`. If it differs (the pretrain was retrained with other settings) it stops; if the pretrain's `config.json` is gone it warns and goes on.
 
-`measure` stops if the run was trained with different settings from the ones given, except precision, so a GPU run can be measured on the CPU.
+`measure` stops if the run was trained with different settings from the ones given, except precision, so a GPU run can be measured on the CPU. It also stops if the run hasn't finished training: its later checkpoints may still be redone.
+
+### Interrupted runs and locks
+
+A run that is killed (time limit, preemption, a crash, Ctrl-C) carries on when the same command is run again:
+
+- At the end of every epoch but the last, after its metrics line and checkpoint, training writes `resume.pt`: the model, optimizer, learning rate schedule, gradient scaler, epoch, the Python, NumPy, torch and CUDA random states, and each loader's generator, which decides the next epoch's shuffle order and its workers' augmentations. It is overwritten each epoch (for ViT-B about 1 GB: weights plus AdamW's two running averages) and deleted when the run finishes.
+- On the next launch, a run with the same settings that didn't finish resumes after the epoch in `resume.pt`. Anything a half-done epoch left (a checkpoint or `metrics.jsonl` line after it) is deleted first.
+- On the CPU, a resumed run matches an uninterrupted one exactly: the same weights at every checkpoint and the same `metrics.jsonl`, with `num_workers` 0 or more. On a GPU, `cudnn.benchmark` makes even two uninterrupted runs differ slightly.
+- Data workers are started afresh each epoch (no `persistent_workers`), so that the loader's generator is all that decides their augmentations.
+- If the code changed (another git commit) since the epochs already trained, it warns, resumes, and records both commits in `history.jsonl`.
+
+While `pretrain` or `train` runs, the run folder holds `lock.json` (host, process ID, `SLURM_JOB_ID`), so two jobs never train in one folder. A lock left by a process that died is taken over once its holder is known to be gone:
+
+| Lock held by | What happens |
+| --- | --- |
+| This SLURM job (a requeue keeps `SLURM_JOB_ID`) | Taken |
+| Another SLURM job | Asks `squeue`: refused while the job is pending, running or completing, taken once it has ended |
+| A process on this machine, no SLURM | Refused while the process runs, taken once it has ended |
+| Another machine, and `squeue` can't tell | Refused. Pass `--break-lock` if you're sure nothing is training in it |
+
+On CREATE, a job that runs out of time or is preempted can simply be submitted again, or requeued:
+
+```bash
+#SBATCH --requeue              # preempted jobs go back in the queue, keeping their job ID
+#SBATCH --open-mode=append     # the requeued job's output is added to the same log
+python3 main.py all @presets/vit-cifar.txt
+```
+
+Finished runs are skipped and the unfinished one resumes; `measure` skips checkpoints already measured.
 
 `num_workers` isn't compared, but in this code it does change which random augmentations each image gets.
 

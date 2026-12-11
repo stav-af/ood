@@ -9,8 +9,11 @@ from src.models import build_model
 from tqdm import tqdm
 
 from src.data import get_base, get_train_mix
-from src.utils.naming import checkpoint_path, latest_checkpoint, metrics_path, pretrain_run_dir, run_dir
-from src.utils.runs import copy_checkpoint, save_checkpoint
+from src.utils.naming import (checkpoint_path, latest_checkpoint, metrics_path, pretrain_run_dir,
+                               resume_path, run_dir)
+from src.utils.resume import capture_state, restore_state
+from src.utils.runs import (copy_checkpoint, git_commit, read_config, read_resume, save_checkpoint,
+                            save_resume)
 from src.utils.profiling import EpochTimer, append_jsonl, maybe_torch_profiler
 from src.utils.load import load_model
 from src.utils.device import get_device
@@ -57,10 +60,25 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
     print(f"{phase} precision: {precision}, gradient scaling: {'on' if scaling else 'off'}")
     scaler = torch.amp.GradScaler(device, enabled=scaling)
 
+    # carry on after the last finished epoch if the run was interrupted (start_run
+    # has already pruned what the unfinished epoch left)
+    loaders = (train_loader, test_loader)
+    first_epoch = 1
+    if run is not None:
+        identity = read_config(run)["settings_hash"]
+        commit = git_commit()
+        state = read_resume(run, identity)
+        if state is not None:
+            restore_state(state, model=model, optimizer=optimizer, scheduler=scheduler,
+                          scaler=scaler, loaders=loaders)
+            first_epoch = state["epoch"] + 1
+            print(f"Resuming {phase} at epoch {first_epoch}/{epochs}")
+            del state
+
     # --profile: timers per epoch, or torch.profiler over a few steps (see profiling.py)
     timer = EpochTimer(cfg, run, phase)
     with maybe_torch_profiler(cfg, device, run, phase) as profiler:
-        for epoch in range(1, epochs + 1):
+        for epoch in range(first_epoch, epochs + 1):
             model.train()
             pbar = tqdm(train_loader, desc=f"epoch {epoch}/{epochs}", dynamic_ncols=True)
             running_loss = 0.0
@@ -114,6 +132,16 @@ def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader
             every = block.save_every
             if run is not None and (last or (every is not None and epoch % every == 0)):
                 save_checkpoint(model, checkpoint_path(run, epoch))
+
+            # last in the epoch, after its metrics and checkpoint: a run killed
+            # before this resumes from the previous epoch and redoes this one
+            if run is not None:
+                if last:  # finished: the final checkpoint is the record
+                    resume_path(run).unlink(missing_ok=True)
+                else:
+                    save_resume(run, capture_state(
+                        epoch=epoch, model=model, optimizer=optimizer, scheduler=scheduler,
+                        scaler=scaler, loaders=loaders, settings_hash=identity, git_commit=commit))
 
 
 def _launch_train(cfg: Config, train, test, *, phase, run=None, model=None):
