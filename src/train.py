@@ -42,7 +42,7 @@ def evaluate(cfg: Config, model, test_loader, *, device, precision, criterion=No
 
 def _train(cfg: Config, model, train_loader: DataLoader, test_loader: DataLoader, epochs=None, save_every=1, *, phase, run=None):
     if epochs is None:
-        epochs = cfg.epochs
+        epochs = cfg.train_epochs
 
     print("Launching training")
 
@@ -132,7 +132,7 @@ def pretrain(cfg: Config):
 
 
 def train(cfg: Config):
-    cfg = for_phase(cfg, "train")  # fine-tune lr, wd and smoothing
+    cfg = for_phase(cfg, "train")  # train lr, wd and smoothing
     seed_everything(get_seed(cfg, "train"))
 
     # fail before loading any data if there is no pretrained model

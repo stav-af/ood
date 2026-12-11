@@ -5,7 +5,7 @@ runs/<dataset>/<model>/
     config.json
     history.jsonl
     checkpoints/epoch_012.pth
-    imagenet0.2-d0-t42/          a fine-tune of that pretrain (see run_dir)
+    imagenet0.2-d0-t42/          a train run started from that pretrain (see run_dir)
       config.json
       history.jsonl
       checkpoints/epoch_000.pth  copy of the pretrain checkpoint it started from
@@ -14,7 +14,7 @@ runs/<dataset>/<model>/
         measure.json
         per_class_epoch_000.csv ...  one per measured checkpoint
         per_image_epoch_000.csv ...  one row per measured image
-    imagenet0.5-d0-t42/          another fine-tune of the same pretrain
+    imagenet0.5-d0-t42/          another train run from the same pretrain
     none-d0-t42/                 the control arm (--junk none): no junk
       results/n100-t0.5-r0-imagenet0.2/  measured on another junk mix (--junk-measure)
 """
@@ -61,7 +61,7 @@ def pretrain_run_dir(cfg: Config):
 
 
 def run_dir(cfg: Config):
-    """The fine-tune run, inside the pretrain run it starts from.
+    """The train run, inside the pretrain run it starts from.
 
     Written by train, read by measure.
     """
@@ -102,7 +102,7 @@ def default_results_name(cfg: Config):
 
 
 def results_dir(cfg: Config, run):
-    """The results of one set of measure settings, inside the fine-tune run."""
+    """The results of one set of measure settings, inside the train run."""
     return Path(run) / "results" / (cfg.results_name or default_results_name(cfg))
 
 

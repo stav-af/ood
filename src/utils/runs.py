@@ -19,16 +19,15 @@ from src.utils.precision import resolve_precision
 from src.utils.seed import get_seed
 
 
-# Which settings each kind of run compares and records comes from the tags on
-# the Config fields (setting(...) in src/config.py). A fine-tune is a "train" run.
-_TAG_RUN = {"pretrain": "pretrain", "fine-tune": "train"}
+# Which settings each kind of run ("pretrain" or "train") compares and records
+# comes from the tags on the Config fields (setting(...) in src/config.py).
 
 # Settings that change what training produces. The guard compares these.
-COMPARED = {kind: tagged("phase", run) for kind, run in _TAG_RUN.items()}
+COMPARED = {kind: tagged("phase", kind) for kind in ("pretrain", "train")}
 
 # Recorded in config.json but not compared: they say where or how fast,
 # not what is trained.
-RECORDED = {kind: tagged("recorded", run) for kind, run in _TAG_RUN.items()}
+RECORDED = {kind: tagged("recorded", kind) for kind in ("pretrain", "train")}
 
 # measure.json's name for a setting, where it differs from the Config field
 _MEASURE_KEYS = {"test_size": "n_samples"}
@@ -43,13 +42,12 @@ class RunMismatch(Exception):
 
 def run_settings(cfg: Config, kind):
     """The settings that decide a run's results, resolved for its phase."""
-    phase = "pretrain" if kind == "pretrain" else "train"
-    phase_cfg = for_phase(cfg, phase)
+    phase_cfg = for_phase(cfg, kind)
 
     settings = {name: getattr(phase_cfg, name) for name in COMPARED[kind]}
     # resolved, because "auto" means fp16 on one machine and fp32 on another
     settings["precision"], settings["gradient_scaling"] = resolve_precision(
-        cfg, phase, get_device(cfg)
+        cfg, kind, get_device(cfg)
     )
     if kind == "pretrain":
         settings["seed"] = get_seed(cfg, "pretrain")
@@ -90,12 +88,12 @@ def copy_checkpoint(source, path):
 
 
 def _clear_outputs(run):
-    """Delete a run's checkpoints and results (not the fine-tunes inside it)."""
+    """Delete a run's checkpoints and results (not the train runs inside it)."""
     for name in ("checkpoints", "results"):
         shutil.rmtree(run / name, ignore_errors=True)
 
 
-def _fine_tunes_inside(run):
+def _train_runs_inside(run):
     return sorted(p.name for p in run.iterdir() if (p / "config.json").exists())
 
 
@@ -190,7 +188,7 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None, resul
     holds a run, or results, with different settings.
     """
     run = Path(run)
-    kind = "pretrain" if task == "pretrain" else "fine-tune"
+    kind = "pretrain" if task == "pretrain" else "train"
     config_file = run / "config.json"
     saved = json.loads(config_file.read_text()) if config_file.exists() else None
     settings = run_settings(cfg, kind)
@@ -215,10 +213,10 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None, resul
         changed = _differences(saved["settings"], settings)
 
         if cfg.overwrite:
-            inside = _fine_tunes_inside(run) if kind == "pretrain" else []
+            inside = _train_runs_inside(run) if kind == "pretrain" else []
             if inside:
                 raise RunMismatch(
-                    f"--overwrite would replace the pretrain run {run}, but these fine-tunes "
+                    f"--overwrite would replace the pretrain run {run}, but these train runs "
                     f"were trained from it: {', '.join(inside)}. Delete them first, "
                     "or use a different --init-from or --pretrain-seed."
                 )

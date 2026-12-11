@@ -28,7 +28,7 @@ MEASURE = ("measure",)
 class Config:
     # data: names from the registries in src/data.py
     dataset: str = setting("cifar100", phase=FULL_TRAIN)
-    # "none": the control arm, fine-tuned on the base dataset only
+    # "none": the control arm, trained on the base dataset only
     junk: str = setting("imagenet", phase=TRAIN)
     # junk mixed into measure's images; None: the run's own junk
     junk_measure: str | None = setting(None, derived="measure_settings in src/utils/runs.py")
@@ -47,7 +47,7 @@ class Config:
     pretrain_epochs: int = setting(12, phase=PRETRAIN)
 
     # training
-    epochs: int = setting(60, phase=TRAIN)
+    train_epochs: int = setting(60, phase=TRAIN)
     save_every: int = setting(1, recorded=TRAIN)
     lr: float = setting(3e-4, phase=FULL_TRAIN)
     wd: float = setting(0.05, phase=FULL_TRAIN)
@@ -88,7 +88,7 @@ class Config:
 
     # runs (folder layout: see src/utils/naming.py)
     runs_dir: str = setting("runs")
-    # fine-tune run, inside the pretrain run; None: built from junk source, fraction and seeds
+    # train run, inside the pretrain run; None: built from junk source, fraction and seeds
     run_name: str | None = setting(None)
     # pretrain run folder; None: built from pretrain epochs and pretrain seed
     init_from: str | None = setting(None)
@@ -98,7 +98,7 @@ class Config:
     seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")  # sets all four below
     data_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")
     pretrain_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")
-    train_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")  # fine-tuning only
+    train_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")  # train runs only
     rex_seed: int | None = setting(None, derived="get_seed in src/utils/seed.py")
 
     # measure (ReX)
