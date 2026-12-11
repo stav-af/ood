@@ -7,10 +7,11 @@ a setting name would be accepted and silently ignored, so _check_dests refuses i
 """
 import argparse
 import math
+import shlex
 from dataclasses import asdict
 
-from src.config import PHASES, Config, apply_overrides, setting_names
-from src.data import DATASETS, JUNK, resolve_config
+from src.config import PHASES, Config, setting_names
+from src.data import DATASETS, JUNK, dataset_config
 from src.utils.device import DEVICES, get_device
 from src.utils.naming import pretrain_run_dir, results_dir, run_dir
 from src.utils.precision import PRECISIONS, resolve_precision
@@ -213,12 +214,8 @@ def build_config(args):
             value = given.pop(name)
             shared.update({f"{name}.{phase}": value for phase in PHASES})
 
-    dataset = given.get("dataset", Config().dataset)
-    cfg = apply_overrides(Config(), DATASETS[dataset].preset)
-    cfg = apply_overrides(apply_overrides(cfg, shared), given)
-    # fills the settings the dataset decides (classes, junk label, image size,
-    # normalisation, measure's junk) and rejects unknown or incompatible dataset/junk names
-    return resolve_config(cfg)
+    # given last, so --lr.train wins over the lr.train that --lr set
+    return dataset_config({**shared, **given})
 
 
 def print_dry_run(cfg: Config, task):
@@ -240,15 +237,29 @@ def print_dry_run(cfg: Config, task):
     print(f"results: {results_dir(cfg, run_dir(cfg))}")
 
 
+class _Parser(argparse.ArgumentParser):
+    """Reads preset files given as @path: each line holds flags as typed on the
+    command line ("--lr.train 1e-3"); blank lines and # comments are skipped."""
+
+    def convert_arg_line_to_args(self, arg_line):
+        return shlex.split(arg_line, comments=True)
+
+
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(
-        description="Train-test loop for models with OOD classes"
-    )
+    """The command line, with any @preset file read in where it stands.
+
+    A flag given twice keeps its last value, so flags after a preset win over it
+    and flags before it lose.
+    """
+    parser = _Parser(description="Train-test loop for models with OOD classes",
+                     fromfile_prefix_chars="@", allow_abbrev=False)
     subparsers = parser.add_subparsers(dest="task", metavar="task", required=True)
 
     config_flags = _config_flags()
     for name, help_text in TASKS.items():
+        # allow_abbrev here too: a subparser doesn't take it from its parents,
+        # and the flags are parsed by the subparser
         subparsers.add_parser(name, help=help_text, description=help_text,
-                              parents=[config_flags])
+                              parents=[config_flags], allow_abbrev=False)
 
     return parser.parse_args(argv)

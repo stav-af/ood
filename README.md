@@ -37,6 +37,31 @@ To check the settings without running anything, add `--dry-run`. It prints the r
 
 `python3 main.py train --lr 1e-3 --dry-run`
 
+### Presets
+
+A preset is a file of flags, given as `@path`. Each line holds flags as you'd type them; blank lines and `# comments` are skipped:
+
+```
+# presets/vit-cifar.txt
+--dataset cifar100
+--precision bf16
+--epochs.train 60
+```
+
+`python3 main.py all @presets/vit-cifar.txt --seed.train 3 --data-seed 3`
+
+A preset is read in where it stands on the command line, and a flag given twice keeps its last value, so **put presets first**: flags after a preset win over it, flags before it lose. Presets stack (`@presets/a.txt @presets/b.txt`, the later one winning). Every value goes through the same checks as a typed flag, so a bad value or an unknown flag in a preset stops the program at once.
+
+Settings are applied in this order, each layer winning over the ones before:
+
+1. the `Config` defaults (`src/config.py`)
+2. the dataset's preset (`preset=` in `DATASETS`, `src/data.py`), chosen by `--dataset`
+3. plain flags that set both phases (`--lr`), from presets or typed
+4. every other flag (`--lr.train`, `--model`, ...), from presets or typed
+5. what the dataset decides, filled in where still unset: classes, junk label, image size, normalisation, and `--junk-measure` (the run's own `--junk`)
+
+`history.jsonl` records each preset's path and a hash of its contents at launch; the resolved settings themselves are in `config.json`.
+
 ## Flags
 
 A flag overrides one setting for one run. Anything you don't pass keeps its default from `src/config.py`. All tasks accept the same flags, even ones they don't use. `python3 main.py train --help` lists them.

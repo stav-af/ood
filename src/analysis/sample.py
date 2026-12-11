@@ -9,7 +9,7 @@ from rex_xai.lib import ReX
 from rex_xai.input.input_data import Data
 
 from src.analysis.evaluate import tensor_to_pil
-from src.data import get_junk, image_shape, resolve_config
+from src.data import dataset_config, get_junk, image_shape
 from src.config import Config
 from src.utils.device import get_device
 from src.utils.seed import seed_everything
@@ -162,7 +162,7 @@ if __name__ == "__main__":
     parser.add_argument("--checkpoint", required=True,
                         help="e.g. runs/cifar100/vit_base_patch16_224/pretrain-e12-s42/imagenet0.2-d0-t42/checkpoints/epoch_060.pth")
     args = parser.parse_args()
-    cfg = resolve_config(Config(data_seed=args.seed, rex_seed=args.seed))
+    cfg = dataset_config({"data_seed": args.seed, "rex_seed": args.seed})
     seed_everything(cfg.data_seed)
 
     print("loading model")

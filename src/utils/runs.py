@@ -1,4 +1,5 @@
 """Run folders: checking them, config.json, history.jsonl and checkpoints."""
+import hashlib
 import json
 import os
 import shutil
@@ -144,6 +145,16 @@ def _prepare_results(results, cfg: Config):
     return outcome
 
 
+def _preset_files(argv):
+    """{path: sha256 of its contents} for each @preset file on the command line.
+
+    command records "@presets/x.txt", not what the file held; the hash shows
+    whether the file has changed since. (The settings themselves are in config.json.)
+    """
+    return {arg[1:]: hashlib.sha256(Path(arg[1:]).read_bytes()).hexdigest()
+            for arg in argv if arg.startswith("@") and Path(arg[1:]).is_file()}
+
+
 def _log_launch(run, cfg, task, outcome, results=None):
     status = _git("status", "--porcelain", "--untracked-files=no")
     launch = {
@@ -154,6 +165,7 @@ def _log_launch(run, cfg, task, outcome, results=None):
         "git_commit": _git("rev-parse", "HEAD"),
         "git_uncommitted_changes": None if status is None else bool(status),
         "command": sys.argv,
+        "presets": _preset_files(sys.argv[1:]),
         "job_id": os.environ.get("JOB_ID"),
         "host": socket.gethostname(),
         "device": str(get_device(cfg)),

@@ -1,0 +1,6 @@
+# MNIST pilot on CREATE's cpu partition: one task per seed and arm, 8 cores each.
+# The array script adds what varies per task: --seed.train, --data-seed, and
+# for the control arm --junk none --junk-measure fashion.
+--dataset mnist
+--device cpu
+--rex-workers 8

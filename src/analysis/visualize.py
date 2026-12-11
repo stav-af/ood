@@ -7,8 +7,7 @@ import matplotlib.pyplot as plt
 from src.models import build_model
 
 from pathlib import Path
-from src.config import Config
-from src.data import DATASETS, resolve_config
+from src.data import DATASETS, dataset_config
 
 CIFAR100_LABELS = {
     0: "apple", 1: "aquarium_fish", 2: "baby", 3: "bear", 4: "beaver",
@@ -513,7 +512,7 @@ if __name__ == "__main__":
     parser.add_argument("--results-dir", default="runs")
     parser.add_argument("--out-dir", default="visualizations")
     args = parser.parse_args()
-    cfg = resolve_config(Config())
+    cfg = dataset_config()
 
     # UNUSED: builds the model and never uses it (only slows startup)
     model = build_model(cfg)
