@@ -13,6 +13,7 @@ from pathlib import Path
 import torch
 
 from src.config import PHASES, Config, get_setting, tagged
+from src.data import dataset_config
 from src.utils.device import get_device
 from src.utils.naming import checkpoint_path
 from src.utils.precision import resolve_precision
@@ -35,6 +36,80 @@ NOT_COMPARED_BY_MEASURE = {"precision.train", "gradient_scaling.train"}
 
 class RunMismatch(Exception):
     pass
+
+
+# config.json's format. Bump it when its layout changes: a folder written by
+# another version is refused rather than misread.
+CONFIG_VERSION = 2
+
+
+def settings_hash(settings):
+    """A run's identity in one string: sha256 of its settings, keys sorted."""
+    text = json.dumps(settings, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def read_config(run):
+    """A run folder's config.json, or None if there is none. Refuses another format."""
+    config_file = Path(run) / "config.json"
+    if not config_file.exists():
+        return None
+    saved = json.loads(config_file.read_text())
+    if saved.get("version") != CONFIG_VERSION:
+        raise RunMismatch(
+            f"{config_file} was written by older code (format {saved.get('version', 1)}, "
+            f"this code reads {CONFIG_VERSION}). Retrain it (pretrain/train with --overwrite), "
+            "delete the folder, or use another --init-from / --run-name."
+        )
+    return saved
+
+
+def load_config(run, overrides=None):
+    """The Config a train run was trained with, rebuilt from its folder, with overrides on top.
+
+    Training settings come from its config.json and the copy of its pretrain's.
+    Recorded settings (data folders, device, num_workers) aren't read: they say
+    where it ran, so this machine's defaults or overrides apply.
+    """
+    run = Path(run)
+    saved = read_config(run)
+    if saved is None:
+        raise FileNotFoundError(f"no run at {run}: it has no config.json")
+    if saved["kind"] != "train":
+        raise ValueError(f"{run} is a pretrain run; --run takes a train run folder")
+    settings = {**saved["parent"]["config"]["settings"], **saved["settings"]}
+    if settings.get("ood_mix") is None:
+        # the control arm trained on no junk fraction: measure's fraction is its own
+        settings.pop("ood_mix", None)
+    # JSON stores tuples (e.g. norm_mean) as lists
+    settings = {name: tuple(v) if isinstance(v, list) else v for name, v in settings.items()}
+    # point the folder settings at run, so run_dir(cfg) is run itself
+    where = {"init_from": str(run.parent), "run_name": run.name}
+    return dataset_config({**settings, **where, **(overrides or {})})
+
+
+def _check_parent(run, saved):
+    """For a train run: its pretrain must still be the one it was trained from.
+
+    A train run sits inside its pretrain run's folder, so the parent is run.parent
+    (wherever the tree has been moved). Its config.json is compared by hash with
+    the copy taken when the train run started.
+    """
+    parent = saved.get("parent")
+    if parent is None:  # a pretrain run
+        return
+    current = read_config(Path(run).parent)
+    if current is None:
+        print(f"warning: the pretrain run {Path(run).parent} is gone; "
+              "using the copy of its config.json kept in this run")
+        return
+    if current["settings_hash"] != parent["settings_hash"]:
+        changed = _differences(parent["config"]["settings"], current["settings"])
+        raise RunMismatch(
+            f"the pretrain run {Path(run).parent} has changed since {run} was trained from it:\n"
+            + "\n".join(changed or ["  (same settings, but the pretrain run was recreated)"])
+            + "\nThis train run's weights came from the old pretrain. Retrain it, or restore the pretrain."
+        )
 
 
 def run_settings(cfg: Config, kind):
@@ -199,14 +274,15 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None, resul
     run = Path(run)
     kind = "pretrain" if task == "pretrain" else "train"
     config_file = run / "config.json"
-    saved = json.loads(config_file.read_text()) if config_file.exists() else None
+    saved = None if (cfg.overwrite and task != "measure") else read_config(run)
     settings = run_settings(cfg, kind)
 
     if task == "measure":
         if saved is None:
             raise FileNotFoundError(
-                f"no run at {run}. Train it first, or pass the settings or --run-name it was trained with"
+                f"no run at {run}. Train it first, or pass --run with its folder"
             )
+        _check_parent(run, saved)
         changed = _differences(saved["settings"], settings, ignore=NOT_COMPARED_BY_MEASURE)
         if changed:
             raise RunMismatch(
@@ -218,47 +294,50 @@ def start_run(run, cfg: Config, task, *, final_epoch=None, init_from=None, resul
         return False
 
     outcome = "started"
-    if saved is not None:
+    if cfg.overwrite and config_file.exists():
+        inside = _train_runs_inside(run) if kind == "pretrain" else []
+        if inside:
+            raise RunMismatch(
+                f"--overwrite would replace the pretrain run {run}, but these train runs "
+                f"were trained from it: {', '.join(inside)}. Delete them first, "
+                "or use a different --init-from or --seed.pretrain."
+            )
+        print(f"--overwrite: deleting the checkpoints and results in {run}")
+        _clear_outputs(run)
+        config_file.unlink()
+        outcome = "overwritten"
+    elif saved is not None:
         changed = _differences(saved["settings"], settings)
-
-        if cfg.overwrite:
-            inside = _train_runs_inside(run) if kind == "pretrain" else []
-            if inside:
-                raise RunMismatch(
-                    f"--overwrite would replace the pretrain run {run}, but these train runs "
-                    f"were trained from it: {', '.join(inside)}. Delete them first, "
-                    "or use a different --init-from or --pretrain-seed."
-                )
-            print(f"--overwrite: deleting the checkpoints and results in {run}")
-            _clear_outputs(run)
-            config_file.unlink()
-            saved = None
-            outcome = "overwritten"
-        elif changed:
+        if changed:
             new_name = "--init-from" if kind == "pretrain" else "--run-name"
             raise RunMismatch(
                 f"{run} already holds a run with different settings:\n" + "\n".join(changed)
                 + f"\nUse {new_name} for a new run, or --overwrite to replace this one."
             )
-        elif checkpoint_path(run, final_epoch).exists():
+        _check_parent(run, saved)
+        if checkpoint_path(run, final_epoch).exists():
             _log_launch(run, cfg, task, "skipped: already finished")
             return True
-        else:
-            print(f"{run} has the same settings but didn't finish: starting it again")
-            _clear_outputs(run)
-            outcome = "restarted"
+        print(f"{run} has the same settings but didn't finish: starting it again")
+        _clear_outputs(run)
+        outcome = "restarted"
 
     if saved is None:
         config = {
+            "version": CONFIG_VERSION,
             "kind": kind,
             "settings": settings,
+            "settings_hash": settings_hash(settings),
             "recorded": {name: get_setting(cfg, name) for name in RECORDED[kind]},
         }
         if init_from is not None:
-            init_from = Path(init_from)
-            config["init_from"] = str(init_from)
-            # a copy, so the record survives if the pretrain run is moved or deleted
-            config["init_from_config"] = json.loads((init_from / "config.json").read_text())
+            parent = read_config(init_from)
+            config["parent"] = {
+                "path": str(init_from),
+                "settings_hash": parent["settings_hash"],
+                # a copy, so the record survives if the pretrain run is moved or deleted
+                "config": parent,
+            }
         write_atomic(config_file, lambda tmp: tmp.write_text(json.dumps(config, indent=2) + "\n"))
 
     _log_launch(run, cfg, task, outcome)

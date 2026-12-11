@@ -235,7 +235,7 @@ runs/<dataset>/<model>/
     imagenet0.2-d0-t42/                 same train settings, different pretrain
 ```
 
-- `config.json` is written when the run starts. `settings` holds what changes the trained model, under the same names as the flags (`"lr.train"`): model, image size, normalisation, batch size, and the run's own phase settings (epochs, seed, lr, weight decay, label smoothing, precision resolved so `auto` is stored as `fp16` or `fp32`); a train run adds the junk source and fraction, junk label and data seed. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every.X`. A train run also stores `init_from` and a copy of its pretrain run's `config.json`.
+- `config.json` is written when the run starts. `settings` holds what changes the trained model, under the same names as the flags (`"lr.train"`): model, image size, normalisation, batch size, and the run's own phase settings (epochs, seed, lr, weight decay, label smoothing, precision resolved so `auto` is stored as `fp16` or `fp32`); a train run adds the junk source and fraction, junk label and data seed. `recorded` holds things that don't: data folders, `num_workers`, device, validation label smoothing and `save_every.X`. It also holds `version` (the format, now 2; folders in an older format are refused, so delete or retrain them), `kind` (`pretrain` or `train`) and `settings_hash`, a hash of `settings`. A train run adds `parent`: the pretrain folder's path, its `settings_hash` and a copy of its `config.json`.
 - `history.jsonl` gets one line per command run on that folder: the task, what happened (started, skipped, restarted or overwritten), the results folder for `measure`, time, git commit, whether there were uncommitted changes, the command line and the presets it read (with a hash of each), `JOB_ID` (Kubernetes) and under SLURM the job's variables (`SLURM_JOB_ID`, array job and task IDs, `SLURM_RESTART_COUNT` for requeues, partition, CPUs, nodes), host, device and torch version.
 - `metrics.jsonl` gets one line per training epoch: phase, epoch, learning rate, `train_loss` and `train_acc_running` (averaged over the epoch's batches as they were trained on: augmented, in train mode, while the weights changed, so not a clean train-set accuracy), `val_loss` and `val_acc`.
 - The last epoch is always saved. `--save-every.X` adds checkpoints in between. By default a pretrain run saves only its last epoch, and a train run every epoch.
@@ -291,6 +291,8 @@ Before `pretrain` or `train` starts, it compares its `settings` with the run fol
 | Any, with `--overwrite` | Its checkpoints, results and `config.json` are deleted and it starts again |
 
 `--overwrite` refuses to replace a pretrain run that has train runs inside it, since their checkpoint 0 came from it. Delete those first.
+
+A train run, and `measure`, also check that the pretrain folder is still the one the train run started from: its `settings_hash` must match the one saved in the train run's `parent`. If it differs (the pretrain was retrained with other settings) it stops; if the pretrain's `config.json` is gone it warns and goes on.
 
 `measure` stops if the run was trained with different settings from the ones given, except precision, so a GPU run can be measured on the CPU.
 
@@ -401,6 +403,15 @@ python3 main.py measure --lr.train 1e-3 --run-name imagenet0.2-lr1e-3
 
 If a flag is missing or different, it stops and lists the difference instead of measuring the wrong run.
 
+Or point it at the folder, and the training settings are read from its `config.json`:
+
+```bash
+python3 main.py measure --run runs/mnist/mnist_mlp/pretrain-e3-s42/fashion0.2-d0-t42
+python3 main.py measure --run runs/mnist/mnist_mlp/pretrain-e3-s42/none-d0-t42 --junk-measure fashion
+```
+
+`--run` is for `measure` only. Measure flags (`--junk-measure`, `--n-samples`, `--rex-seed`, `--mask-value`, ...), speed and device flags can be given; flags that would change training (`--lr.train`, `--junk`, `--run-name`, ...) are refused. `--junk-fraction` is allowed only on a control run (`--junk none`), which has no fraction of its own.
+
 ### Finding out what a run is
 
 - The folder path gives the model, pretrain run and train run.
@@ -429,7 +440,7 @@ If data wait is a large share of training time, the GPU is waiting for data: mor
 
 ## Things to watch for
 
-- **Flags are not read back from `config.json`.** `measure` needs the same flags you trained with, both to find the run and to pass the settings check.
+- **Flags are read back from `config.json` only with `measure --run`.** Without it, `measure` needs the same flags you trained with, both to find the run and to pass the settings check.
 - **The ReX version is recorded, not compared.** After upgrading ReX, measuring into an existing results folder mixes versions. Use `--results-name` or `--overwrite` to keep them apart.
 
 ## TODO:

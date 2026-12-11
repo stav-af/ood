@@ -9,6 +9,7 @@ import argparse
 import math
 import shlex
 from dataclasses import asdict
+from pathlib import Path
 
 from src.config import PHASES, Config, setting_names
 from src.data import DATASETS, JUNK, dataset_config
@@ -16,6 +17,7 @@ from src.utils.device import DEVICES, get_device
 from src.utils.naming import pretrain_run_dir, results_dir, run_dir
 from src.utils.precision import PRECISIONS, resolve_precision
 from src.utils.profiling import PROFILE_MODES
+from src.utils.runs import COMPARED, load_config, read_config
 
 
 TASKS = {
@@ -177,6 +179,9 @@ def _config_flags():
     runs.add_argument("--run-name",
                       help="train run inside the pretrain run, written by train and read by "
                            "measure (default: built from the junk source, fraction and seeds, e.g. imagenet0.2-d0-t42)")
+    runs.add_argument("--run",
+                      help="measure only: the train run folder to measure. Its training settings "
+                           "come from its config.json, so only measure, speed and device flags may be given")
     runs.add_argument("--overwrite", action="store_true", default=None,
                       help="replace a run that has different settings, or rerun a finished one")
 
@@ -187,8 +192,16 @@ def _config_flags():
     return flags
 
 
-# flags that aren't Config fields: argparse's own --help, and --dry-run
-_NOT_CONFIG = {"help", "dry_run"}
+# flags that aren't Config fields: argparse's own --help, --dry-run, and --run
+# (a folder that settings are read from)
+_NOT_CONFIG = {"help", "dry_run", "run"}
+
+# flag names for settings whose flag isn't simply --<name with dashes>
+_FLAG_NAMES = {"ood_mix": "--junk-fraction", "test_size": "--n-samples"}
+
+
+def _flag(name):
+    return _FLAG_NAMES.get(name, "--" + name.replace("_", "-"))
 
 
 def _check_dests(flags):
@@ -215,7 +228,29 @@ def build_config(args):
             shared.update({f"{name}.{phase}": value for phase in PHASES})
 
     # given last, so --lr.train wins over the lr.train that --lr set
-    return dataset_config({**shared, **given})
+    flags = {**shared, **given}
+    if args.run is not None:
+        return _config_from_run(args.task, Path(args.run), flags)
+    return dataset_config(flags)
+
+
+def _config_from_run(task, run, flags):
+    """measure --run: the training settings from run's folder, the rest from flags."""
+    if task != "measure":
+        raise ValueError(f"--run is for measure only (got {task}): a {task} run creates its "
+                         "own folder; train starts from a pretrain folder with --init-from")
+    saved = read_config(run)
+    if saved is None:
+        raise FileNotFoundError(f"no run at {run}: it has no config.json")
+    # settings that decide the trained weights, and where the run is: all from the folder
+    fixed = set(COMPARED["pretrain"]) | set(COMPARED["train"]) | {"init_from", "run_name", "runs_dir"}
+    if saved["settings"].get("ood_mix") is None:
+        fixed.discard("ood_mix")  # the control arm: measure's junk fraction is its own
+    refused = sorted(_flag(name) for name in flags if name in fixed)
+    if refused:
+        raise ValueError(f"--run reads the training settings from {run / 'config.json'}; "
+                         f"these flags would change them: {', '.join(refused)}")
+    return load_config(run, flags)
 
 
 def print_dry_run(cfg: Config, task):
