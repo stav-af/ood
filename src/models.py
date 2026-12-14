@@ -2,6 +2,7 @@
 import math
 
 import timm
+from timm.models.vision_transformer import VisionTransformer
 from torch import nn
 
 from src.config import Config
@@ -29,6 +30,10 @@ class MnistMLP(nn.Module):
 
 MODELS = {
     "mnist_mlp": lambda cfg: MnistMLP(math.prod(image_shape(cfg)), cfg.num_classes),
+    "mnist_vit": lambda cfg: VisionTransformer(
+        img_size =image_shape(cfg)[1], in_chans=image_shape(cfg)[0], num_classes=cfg.num_classes,
+        patch_size=4, embed_dim=128, depth=6, num_heads=4, mlp_ratio=2.0
+    )
 }
 
 
