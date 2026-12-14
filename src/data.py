@@ -323,7 +323,7 @@ JUNK = {
     # the control arm: the model keeps its junk output, but no image is labelled junk
     "none": JunkEntry(build=no_junk),
     # excluded classes are CIFAR-like ImageNet classes, so only for CIFAR-100
-    "imagenet": JunkEntry(build=imagenet_junk, datasets=("cifar100",)),
+    "imagenet": JunkEntry(build=imagenet_junk, datasets=("cifar100","cifar100_32")),
     "fashion": JunkEntry(build=fashion_junk, datasets=("mnist",)),
 }
 
