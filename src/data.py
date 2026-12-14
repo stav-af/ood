@@ -311,6 +311,12 @@ DATASETS = {
         build=build_mnist,
         preset={"junk": "fashion", "model": "mnist_mlp", "epochs.pretrain": 3, "epochs.train": 10},
     ),
+    "cifar100_32": DatasetEntry(
+    spec=DatasetSpec(num_classes=100, channels=3, image_size=32,
+                     mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225), crop_padding=4),
+    build=build_cifar100,
+    preset={"junk": "imagenet", "model": "small_vit"},
+),
 }
 
 JUNK = {
