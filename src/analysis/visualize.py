@@ -54,7 +54,7 @@ def junk_label(dataset):
 
 
 def class_names(dataset):
-    names = CIFAR100_LABELS if dataset == "cifar100" else {}  # MNIST: the digit itself
+    names = CIFAR100_LABELS if dataset == "cifar100" or dataset == "cifar100_32" else {}  # MNIST: the digit itself
     return {**names, junk_label(dataset): "junk"}
 
 
