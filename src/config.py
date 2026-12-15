@@ -9,7 +9,7 @@ class Config:
     batch_size: int = 64
 
     # data selection
-    years: tuple =(2009, 2014) #(2009, 2010, 2011, 2012) only files in my laptop   # in-distribution (train) years
+    years: tuple =(2009, 2010, 2011, 2012)# in-distribution (train) years
     # ood_years: tuple = (2013,)   # 2009- 2012 vs 2013 
     noise_classes: tuple = ("bad", "bubble", "bead")
     must_include: tuple = ("Tontonia_gracillima",)   # always used, plus the most common others
@@ -21,7 +21,7 @@ class Config:
     std: tuple = (0.229, 0.224, 0.225)
 
     # training
-    epochs: int = 1
+    epochs: int = 3
     save_every: int = 1
     lr: float = 3e-4
     wd: float = 0.05
@@ -33,4 +33,4 @@ class Config:
 
     # misc
     seed: int = 42
-    test_size: int = 10
+    test_size: int = 100
