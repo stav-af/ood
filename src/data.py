@@ -1,217 +1,162 @@
 import os
-import random
-
 import torch
 
-from torch.utils.data import Dataset, DataLoader, ConcatDataset, Subset   # random_split
-from torchvision import transforms   # datasets 
-from collections import defaultdict
-from PIL import Image
-
-# from tqdm import tqdm   #for old _get_mean_std
+from torch.utils.data import DataLoader, ConcatDataset, random_split
+from torchvision import datasets, transforms
 
 from src.config import Config
+
 cfg = Config()
 
+CLASS_COUNT = 106
+HOLDOUT_COUNT = 10
+TRAIN_CLASS_COUNT = CLASS_COUNT - HOLDOUT_COUNT
 
 dataloader_kwargs = {
     "batch_size": cfg.batch_size,
     "shuffle": True,
     "num_workers": cfg.num_workers,
     "pin_memory": True,
-    "persistent_workers": (cfg.num_workers > 0),
+    "persistent_workers": cfg.num_workers > 0,
 }
 
 
-def _year_dir(year):
-    year_dir = os.path.join(cfg.data_root, str(year))
-    nested = os.path.join(year_dir, str(year))   # zips that unzip to 2009/2009/<class>
-    if os.path.isdir(nested):
-        year_dir = nested
-    if not os.path.isdir(year_dir):
-        raise FileNotFoundError(f"Year folder not found: {year_dir}")
-    return year_dir
+def filter_func_factory(n_splits=2):
+    filter_funcs = []
+
+    for i in range(n_splits):
+        start = i * TRAIN_CLASS_COUNT // n_splits
+        end = (i + 1) * TRAIN_CLASS_COUNT // n_splits
+
+        f = lambda y, start=start, end=end: (y >= start) & (y < end)
+        f.start = start
+        f.end = end
+
+        filter_funcs.append(f)
+
+    return filter_funcs
 
 
-def _pngs(folder):
-    return [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.lower().endswith(".png")]
+class ClassFilteredDataLoader:
+    def __init__(self, loader: DataLoader, discriminator_func, num_classes):
+        self.loader = loader
+        self.discriminator_func = discriminator_func
+        self.num_classes = num_classes
 
+    def __iter__(self):
+        for x, y in self.loader:
+            mask = (
+                (y < TRAIN_CLASS_COUNT)
+                & ~self.discriminator_func(y)
+            )
 
-def _class_files(years):
-    """{class name: [image paths]} for the given years, without the noise classes (incl. 'bad')."""
-    files = defaultdict(list)
-    for year in years:
-        year_dir = _year_dir(year)
-        for cls in sorted(os.listdir(year_dir)):
-            cls_dir = os.path.join(year_dir, cls)
-            if cls in cfg.noise_classes or not os.path.isdir(cls_dir):
-                continue
-            files[cls] += _pngs(cls_dir)
-    return files
+            if mask.any():
+                x, y = x[mask], y[mask]
 
+                f = self.discriminator_func
+                y = y - (f.end - f.start) * (y >= f.end)
 
-def get_classes():
-    """One fixed class list, taken from the TRAIN years, so a label means the same species in every year."""
-    files = _class_files(cfg.years)
-    for c in cfg.must_include:
-        if c not in files:
-            raise ValueError(f"{c} not found in the train years {cfg.years}")
-    others = sorted((c for c in files if c not in cfg.must_include),
-                    key=lambda c: len(files[c]), reverse=True)
-    if cfg.max_classes:
-        others = others[:max(cfg.max_classes - len(cfg.must_include), 0)]
-    return sorted(list(cfg.must_include) + others)
-
-
-class MarineDataset(Dataset):
-    def __init__(self, items, transform):
-        self.items = items            # list of (path, label)
-        self.transform = transform
+                yield x, y
 
     def __len__(self):
-        return len(self.items)
+        return len(self.loader)
 
-    def __getitem__(self, idx):
-        path, label = self.items[idx]
-        img = Image.open(path).convert("RGB")
-        return self.transform(img), label
+    def __getattr__(self, name):
+        return getattr(self.loader, name)
 
 
-def _marine_transform():
-    return transforms.Compose([
-        transforms.Resize((cfg.img_size, cfg.img_size)),
+class RelabelledDataLoader:
+    def __init__(self, loader: DataLoader, discriminator_func, num_classes):
+        self.loader = loader
+        self.discriminator_func = discriminator_func
+        self.ood_label = num_classes
+        self.num_classes = num_classes + 1
+
+    def __iter__(self):
+        for x, y in self.loader:
+            mask = y < TRAIN_CLASS_COUNT
+            x, y = x[mask], y[mask]
+
+            if y.numel() == 0:
+                continue
+
+            f = self.discriminator_func
+            mask = f(y)
+
+            y = y - (f.end - f.start) * (y >= f.end)
+            y = torch.where(mask, self.ood_label, y)
+
+            yield x, y
+
+    def __len__(self):
+        return len(self.loader)
+
+    def __getattr__(self, name):
+        return getattr(self.loader, name)
+
+
+class HoldoutDataLoader:
+    def __init__(self, loader: DataLoader, num_classes):
+        self.loader = loader
+        self.ood_label = num_classes
+        self.num_classes = num_classes + 1
+
+    def __iter__(self):
+        for x, y in self.loader:
+            mask = y >= TRAIN_CLASS_COUNT
+
+            if mask.any():
+                yield x[mask], torch.full_like(y[mask], self.ood_label)
+
+    def __len__(self):
+        return len(self.loader)
+
+    def __getattr__(self, name):
+        return getattr(self.loader, name)
+
+
+def get_marine(root="./data", test_ratio=0.2):
+    # TODO: this probably needs looking at, cifar100 transforms wont necessarily work
+    stats_tf = transforms.Compose([
+        transforms.Resize(224),
+        transforms.CenterCrop(224),
         transforms.ToTensor(),
-        transforms.Normalize(cfg.mean, cfg.std),
     ])
 
-
-def get_marine(years, test_ratio=0.2):
-    """Train/test DataLoaders for the given years, split 80/20 within each class."""
-    classes = get_classes()
-    _check_labels(classes)
-
-    files = _class_files(years)
-    rng = random.Random(cfg.seed)
-    train_items, test_items = [], []
-
-    for label, cls in enumerate(classes):
-        paths = list(files.get(cls, []))   # a class missing from these years is skipped
-        rng.shuffle(paths)
-        if cfg.per_class:
-            paths = paths[:cfg.per_class]
-        cut = int(len(paths) * (1 - test_ratio))
-        train_items += [(p, label) for p in paths[:cut]]
-        test_items += [(p, label) for p in paths[cut:]]
-
-    print(f"years {years}: {len(classes)} classes, {len(train_items)} train, {len(test_items)} test")
-
-    tf = _marine_transform()
-    train_loader = DataLoader(MarineDataset(train_items, tf), **dataloader_kwargs)
-    test_loader = DataLoader(MarineDataset(test_items, tf), **dataloader_kwargs)
-    return train_loader, test_loader
-
-
-def _check_labels(classes):
-    """Species get labels 0..N-1, the dustbin ('bad') gets N, so the model needs N+1 outputs."""
-    n = len(classes)
-    if cfg.num_classes != n + 1 or cfg.ood_label != n:
-        raise ValueError(
-            f"Using {n} species + 1 dustbin class. "
-            f"Set num_classes = {n + 1} and ood_label = {n} in config.py"
-        )
-
-
-def get_ood(test_ratio=0.2):
-    """The 'bad' images (no plankton) from the train years, all labelled as the dustbin class."""
-    print(f"Getting OOD class '{cfg.ood_class}'")
-    classes = get_classes()
-    _check_labels(classes)
-
-    paths = []
-    for year in cfg.years:
-        folder = os.path.join(_year_dir(year), cfg.ood_class)
-        if os.path.isdir(folder):
-            paths += _pngs(folder)
-    if not paths:
-        raise FileNotFoundError(f"No '{cfg.ood_class}' images found in years {cfg.years}")
-
-    random.Random(cfg.seed).shuffle(paths)
-    if cfg.per_class:
-        paths = paths[:cfg.per_class * len(classes) // 4]   # enough for a 20% OOD mix
-    cut = int(len(paths) * (1 - test_ratio))
-    train_items = [(p, cfg.ood_label) for p in paths[:cut]]
-    test_items = [(p, cfg.ood_label) for p in paths[cut:]]
-    print(f"'{cfg.ood_class}': {len(train_items)} train, {len(test_items)} test")
-
-    tf = _marine_transform()
-    return (DataLoader(MarineDataset(train_items, tf), **dataloader_kwargs),
-            DataLoader(MarineDataset(test_items, tf), **dataloader_kwargs))
-
-
-def get_base():
-    print("Getting in-distribution years")
-    return get_marine(cfg.years)
-
-
-
-def mix_datasets(a: DataLoader, b: DataLoader, p=0.2, total_size=None, seed=0):
-    assert 0.0 <= p <= 1.0
-
-    a, b = a.dataset, b.dataset
-
-    if total_size is None:
-        if p == 0:
-            total_size = len(a)
-        elif p == 1:
-            total_size = len(b)
-        else:
-            total_size = min(int(len(a) / (1 - p)), int(len(b) / p))
-
-    n_b = int(round(total_size * p))
-    n_a = total_size - n_b
-
-    if n_a > len(a) or n_b > len(b):
-        raise ValueError(
-            f"Requested n_a={n_a}, n_b={n_b}, but len(a)={len(a)}, len(b)={len(b)}"
-        )
-
-    g = torch.Generator().manual_seed(seed)
-    idx_a = torch.randperm(len(a), generator=g)[:n_a].tolist()
-    idx_b = torch.randperm(len(b), generator=g)[:n_b].tolist()
-
-    mixed = ConcatDataset([
-        Subset(a, idx_a),
-        Subset(b, idx_b),
-    ])
-
-    return DataLoader(mixed, **dataloader_kwargs)
-
-def get_mixed_dataset():
-    base_train, base_test = get_base()
-    ood_train, ood_test = get_ood()
-
-    mix_train = mix_datasets(base_train, ood_train)
-    mix_test = mix_datasets(base_test, ood_test)
-
-    return mix_train, mix_test
-
-
-def stratified_subset(loader: DataLoader, n=100, seed=0):
-    ds = loader.dataset
-    n = min(n, len(ds))
-
-    g = torch.Generator().manual_seed(seed)
-    edges = torch.linspace(0, len(ds), n + 1).long()
-
-    indices = [
-        torch.randint(int(edges[i]), int(edges[i + 1]), (1,), generator=g).item()
-        for i in range(n)
+    dirs = [
+        os.path.join(root, d)
+        for d in sorted(os.listdir(root))
     ]
 
-    return DataLoader(
-        Subset(ds, indices),
-        batch_size=loader.batch_size,
-        shuffle=False,
-        num_workers=loader.num_workers,
-        pin_memory=loader.pin_memory,
+    dataset = ConcatDataset([
+        datasets.ImageFolder(
+            root=d,
+            transform=stats_tf,
+            allow_empty=True,
+        )
+        for d in dirs
+    ])
+
+    train_size = int((1 - test_ratio) * len(dataset))
+    test_size = len(dataset) - train_size
+
+    train_ds, test_ds = random_split(
+        dataset,
+        [train_size, test_size],
+        generator=torch.Generator().manual_seed(42),
+    )
+
+    return (
+        DataLoader(train_ds, **dataloader_kwargs),
+        DataLoader(
+            test_ds,
+            **{**dataloader_kwargs, "shuffle": False},
+        ),
+    )
+
+
+def get_base(root="./data"):
+    return get_marine(
+        root=root,
+        test_ratio=0.2,
     )

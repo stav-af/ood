@@ -6,7 +6,7 @@ from torch.utils.data import DataLoader
 import timm                 # library of ready-made model architectures (resnet18, vit, ...)
 from tqdm import tqdm       # progress bar
 
-from src.data import get_base, get_mixed_dataset
+# from src.data import get_base, get_mixed_dataset
 from src.utils.naming import model_location, pretrained_model_location
 from src.utils.load import load_model
 
@@ -104,20 +104,18 @@ def _launch_train(train, test, model=None, epochs=cfg.epochs, save_every=cfg.sav
     return model
 
 
-# STEP 1 (python3 main.py pretrain): train a new model on the species only (no 'bad' images).
-def pretrain():
-    base_train, base_test = get_base()               # species images, split 80/20
-
-    model = _launch_train(base_train, base_test, epochs=cfg.epochs, save_every=None)
-    torch.save(model.state_dict(), pretrained_model_location())   # saved as pretrained.pth (checkpoint 0)
-
-    return model
-
-
-# STEP 2 (python3 main.py train): keep training the pretrained model on species + 'bad' (dustbin) images.
-def train():
-    mix_train, mix_test = get_mixed_dataset()        # 80% species, 20% 'bad' labelled as the dustbin
-
-    model = _launch_train(mix_train, mix_test, model=load_model())   # load_model() = pretrained.pth
-    return model
+# def pretrain():
+#     base_train, base_test = get_base()
     
+#     model = _launch_train(base_train, base_test, epochs=12, save_every=None)
+#     torch.save(model.state_dict(), pretrained_model_location())
+
+#     return model
+
+
+# def train():
+#     mix_train, mix_test = get_mixed_dataset()
+
+#     model = _launch_train(mix_train, mix_test, model=load_model())
+#     return model
+
