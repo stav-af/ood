@@ -7,9 +7,9 @@ from src.config import Config
 cfg = Config()
 
 
-def init_model(model=cfg.model):
+def init_model(num_classes, model=cfg.model):
     device = 'cuda' if torch.cuda.is_available() else "cpu"
-    model = timm.create_model(model, pretrained=True, num_classes=101)
+    model = timm.create_model(model, pretrained=True, num_classes=num_classes)
 
     model.to(device)
     return model
